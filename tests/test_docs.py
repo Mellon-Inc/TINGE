@@ -19,11 +19,29 @@ def _code(name: str) -> list[str]:
     return re.findall(r"^```python\n(.*?)^```", text, re.S | re.M)
 
 
-def test_the_readme_code_runs():
-    names: dict = {}
+def _table(n: int, seed: int) -> np.ndarray:
+    """Two slow sensors that follow the same load."""
+    rng = np.random.default_rng(seed)
+    load = np.sin(np.arange(n) / 50) + np.sin(np.arange(n) / 23)
+    return np.stack([load, 2 * load], axis=1) + rng.normal(0, 0.1, (n, 2))
+
+
+def test_the_readme_code_runs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    names: dict = {"run": _table(1200, 0), "monday": _table(1200, 1), "tuesday": _table(1200, 2)}
+    (tmp_path / "records").mkdir()
+    for i, record in enumerate(np.random.default_rng(0).normal(size=(260, 256, 2))):
+        np.save(tmp_path / "records" / f"{i:03}.npy", record)
     for code in _code("README.md"):
-        if "tg.scan(part," not in code:  # shown from examples/air_compressor.py, tested below
-            exec(code, names)
+        if "read_csv" in code:
+            try:
+                import pandas as pd
+            except ImportError:
+                continue
+            time = pd.date_range("2026-01-01", periods=22_000, freq="10s", name="time")
+            table = pd.DataFrame(_table(len(time), 3), index=time, columns=["flow", "current"])
+            table.to_csv("sensors.csv")
+        exec(code, names)
     assert names["scan"].angles[-2:] == ["peak", "slope"]
 
 

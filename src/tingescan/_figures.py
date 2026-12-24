@@ -12,12 +12,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import font_manager
 from matplotlib.axes import Axes
-from matplotlib.colors import BoundaryNorm, ListedColormap
+from matplotlib.colors import LinearSegmentedColormap, LogNorm
 from matplotlib.figure import Figure
+from matplotlib.patheffects import withStroke
 from matplotlib.ticker import FuncFormatter
 from numpy.typing import NDArray
 
-from tingescan._rules import BEGIN_TIMES, USUAL_SIZE
+from tingescan._rules import BEGIN_TIMES, MAX_DOUBLINGS, USUAL_SIZE
 from tingescan.scan import _duration, _nth, _times
 
 if TYPE_CHECKING:
@@ -25,12 +26,14 @@ if TYPE_CHECKING:
     from tingescan.scan import Scan
 
 INK, SUB, FAINT, GRID = "#191919", "#666666", "#c9c9c9", "#e8e8e8"
-RED, BLUE = "#ec4647", "#257de0"
-SHADES = ["#f1f1f1", "#cce3fd", "#9dc8f7", "#519ced", "#1b64be", "#0e3d7e"]
-SIZE_EDGES = [0, USUAL_SIZE, 3, 5, 10, 20, np.inf]
-SIZE_NAMES = ["usual", "2-3x", "3-5x", "5-10x", "10-20x", "over 20x"]
-DISTANCE_EDGES = [0, 1, 1.5, 2, 3, 5, np.inf]
-DISTANCE_NAMES = ["usual", "1-1.5x", "1.5-2x", "2-3x", "3-5x", "over 5x"]
+RED, BLUE, PALE = "#e2484f", "#257de0", "#9a9a9a"
+# from usual to far out, in even steps of lightness: it also reads in grey and when colour blind
+HEAT = LinearSegmentedColormap.from_list(
+    "tinge", ["#f3f4f5", "#fde3cf", "#fcbf93", "#f78a63", "#e2484f", "#a81f5c", "#4d1150"], 512
+)
+# the first and the last value of a colour scale, and the values written below it
+SIZES = (1.0, 2.0**MAX_DOUBLINGS), (2, 3, 5, 10, 20, 50)
+DISTANCES = (0.5, 50.0), (1, 2, 3, 5, 10, 20, 50)
 WIDTH = 11.0  # inches
 MAX_ROWS = 40  # sensors in one overview
 GAP = 3.0  # a pause longer than this many usual intervals is left blank
@@ -163,7 +166,7 @@ def _edges(s: Scan) -> tuple[NDArray[np.float64], float]:
 
 
 def _cells(
-    ax: Axes, M: NDArray[np.float64], x: NDArray[np.float64], per: float, bounds: Sequence[float]
+    ax: Axes, M: NDArray[np.float64], x: NDArray[np.float64], per: float, ends: tuple[float, float]
 ) -> None:
     """Colour every record (columns of ``M``) from its time to the next; long pauses stay blank."""
     after = np.append(x[1:], x[-1] + per)
@@ -175,12 +178,12 @@ def _cells(
         np.append(left[order], x[-1] + per),
         np.arange(len(M) + 1),
         np.ma.masked_invalid(columns[:, order]),
-        cmap=ListedColormap(SHADES),
-        norm=BoundaryNorm([*bounds[:-1], 1e9], len(SHADES)),
+        cmap=HEAT,
+        norm=LogNorm(*ends, clip=True),  # a distance can be 0
         rasterized=True,
     )
     for y in range(1, len(M)):
-        ax.axhline(y, color="white", lw=2.5)
+        ax.axhline(y, color="white", lw=2)
     ax.set_xlim(x[0], x[-1] + per)
     ax.set_ylim(len(M), 0)
 
@@ -190,26 +193,41 @@ def _usual_line(ax: Axes, s: Scan, x: NDArray[np.float64]) -> None:
         ax.axvline(x[s.n_usual], color=INK, lw=0.9, ls=(0, (4, 3)))
 
 
-def _legend(fig: Figure, names: list[str], x: float, first_moves: bool = False) -> None:
-    boxes: list[Any] = [plt.Rectangle((0, 0), 1, 1, color=c) for c in SHADES]
-    lines = {"change begins": RED, **({"first move": SUB} if first_moves else {})}
+def _legend(
+    fig: Figure,
+    scale: tuple[tuple[float, float], tuple[float, ...]],
+    x: float,
+    first_moves: bool = False,
+) -> None:
+    """The colour scale, and what the upright lines mean."""
+    ends, ticks = scale
+    norm, h, width = LogNorm(*ends), fig.get_figheight(), 0.3
+    ax = fig.add_axes((x, 0.36 / h, width, 0.13 / h))
+    ax.imshow(np.linspace(0, 1, 512)[None], cmap=HEAT, aspect="auto", extent=(0, 1, 0, 1))
+    names = [f"{v}x" if v < ends[1] else f"{v}x+" for v in ticks]
+    ax.set_xticks([0, *(float(norm(v)) for v in ticks)], ["usual", *names], fontsize=9)
+    ax.get_xticklabels()[0].set_horizontalalignment("left")
+    ax.set_yticks([])
+    lines = {"change begins": INK, **({"first move": PALE} if first_moves else {})}
     fig.legend(
-        [*boxes, *(plt.Line2D([], [], color=c, lw=2.4) for c in lines.values())],
-        [*names, *lines],
-        loc="lower left",
-        bbox_to_anchor=(x - 0.005, 0.05 / fig.get_figheight()),
-        ncol=8,
+        [plt.Line2D([], [], color=c, lw=2.4) for c in lines.values()],
+        list(lines),
+        loc="center left",
+        bbox_to_anchor=(x + width + 0.02, 0.425 / h),
+        ncol=2,
         frameon=False,
         fontsize=9.5,
         labelcolor=SUB,
         handlelength=1.1,
-        handleheight=1,
         columnspacing=1.4,
+        borderaxespad=0,
     )
 
 
-def _begin(ax: Axes, x: float, row: int, color: str = RED) -> None:
-    ax.plot([x, x], [row + 0.05, row + 0.95], color=color, lw=2.4)
+def _begin(ax: Axes, x: float, row: int, color: str = INK) -> None:
+    edge = [withStroke(linewidth=4.4, foreground="white")]
+    gid = "change begins" if color == INK else "first move"  # the name of the line in an SVG
+    ax.plot([x, x], [row + 0.05, row + 0.95], color=color, lw=2.4, path_effects=edge, gid=gid)
 
 
 def _row_names(fig: Figure, names: Sequence[str], strong: str) -> tuple[list[str], float]:
@@ -250,13 +268,13 @@ def overview(s: Scan, title: str | None = None) -> Figure:
     if len(show) > MAX_ROWS:
         show = sorted(s._order[:MAX_ROWS])
     with _style(*s.names, *s.angles, s.unit, title) as strong:
-        h = 2.1 + 0.55 * len(show)
+        h = 2.35 + 0.55 * len(show)
         fig, ax = plt.subplots(figsize=(WIDTH, h))
         names, left = _row_names(fig, [s.names[j] for j in show], strong)
-        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.05 / h, bottom=0.95 / h)
+        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.05 / h, bottom=1.2 / h)
         x, per = _edges(s)
         e = s.n_earlier  # earlier runs were learned, but this figure is about the current one
-        _cells(ax, s.size[e:, show].T, x[e:], per, SIZE_EDGES)
+        _cells(ax, s.size[e:, show].T, x[e:], per, SIZES[0])
         _usual_line(ax, s, x)
         ax.set_yticks(np.arange(len(show)) + 0.5, names, fontsize=11)
         ax.set_xlabel(f"{s.unit} before the last record")
@@ -275,7 +293,7 @@ def overview(s: Scan, title: str | None = None) -> Figure:
                 note += "\n{}: {}".format(*s._what(j))
             elif j in s._first_moves:
                 at = s._first_moves[j]
-                _begin(ax, x[at], row, SUB)
+                _begin(ax, x[at], row, PALE)
                 note = f"first moved {s._ago(at)}, not judged"
             elif calm:
                 note = "usual"
@@ -305,7 +323,7 @@ def overview(s: Scan, title: str | None = None) -> Figure:
         if len(show) < len(s.names):
             sub = f"The {len(show)} most changed of {len(s.names)} sensors. {sub}"
         _head(fig, name, rest, sub, left, strong)
-        _legend(fig, SIZE_NAMES, left, bool(s._first_moves))
+        _legend(fig, SIZES, left, bool(s._first_moves))
         return _finish(fig)
 
 
@@ -318,12 +336,12 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
     curve = np.exp(s.features["spread"][:, j, 0]) if s._fast else s.features["level"][:, j, 0]
     with _style(*s.names, *s.angles, s.unit, title) as strong:
         height = 0.43 * n_angles
-        h = 3.3 + height
+        h = 3.55 + height
         fig, (top, ax) = plt.subplots(
             2, 1, figsize=(WIDTH, h), height_ratios=[1.25, height], sharex=True
         )
         angles, left = _row_names(fig, s.angles, strong)
-        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.05 / h, bottom=0.95 / h, hspace=0.1)
+        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.05 / h, bottom=1.2 / h, hspace=0.1)
         x, per = _edges(s)
         e = s.n_earlier
         pause = np.flatnonzero(np.diff(x[e:]) > GAP * per) + 1
@@ -338,7 +356,7 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
         _usual_line(top, s, x)
         learned = "learned as usual" if s.n_usual > e else "usual: learned from earlier runs"
         top.text(0, 1.02, learned, transform=top.transAxes, va="bottom", fontsize=9, color=SUB)
-        _cells(ax, s.distance[e:, j].T, x[e:], per, DISTANCE_EDGES)
+        _cells(ax, s.distance[e:, j].T, x[e:], per, DISTANCES[0])
         _usual_line(ax, s, x)
         ax.set_yticks(np.arange(n_angles) + 0.5, angles, color=INK, fontsize=11)
         ax.set_xlabel(f"{s.unit} before the last record")
@@ -369,7 +387,7 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
         )
         sub += ". Colour: distance from its own usual, 1x = the edge."
         _head(fig, name, rest, sub, left, strong)
-        _legend(fig, DISTANCE_NAMES, left)
+        _legend(fig, DISTANCES, left)
         return _finish(fig)
 
 
@@ -398,7 +416,7 @@ def compare(s: Scan, j: int, angle: str, title: str | None = None) -> Figure:
             before, after = (np.exp(q[:, part]) if logs else q[:, part] for q in (usual, now))
             bins = np.histogram_bin_edges(np.concatenate([before, after]), 40)
             ax.hist(before, bins, density=True, color=FAINT, label="usual")
-            ax.hist(after, bins, density=True, color=BLUE, alpha=0.8, label="now")
+            ax.hist(after, bins, density=True, color=RED, alpha=0.8, label="now")
             ax.set_xlabel(_shorten(fig, label, 0.85 * WIDTH, fontsize=10.5))
             ax.set_ylabel("share of records")
             ax.set_yticks([])
@@ -440,7 +458,7 @@ def replay(s: Scan, j: int, angle: str, title: str | None = None) -> Figure:
                 label=label,
             )
         x = np.arange(1, len(now) + 1)
-        ax.plot(x, now.clip(bottom), color=BLUE, lw=2, marker=_dot(now), label="after usual")
+        ax.plot(x, now.clip(bottom), color=RED, lw=2, marker=_dot(now), label="after usual")
         ax.axhline(1, color=INK, lw=0.9, ls=(0, (4, 3)))
         ax.set_yscale("log")
         ax.set_ylim(bottom, 1.4 * max(farthest, most, 1.5))
@@ -490,7 +508,7 @@ def _compare_frequencies(
     low, high = np.exp(np.quantile(usual, [0.05, 0.95], axis=0))
     latest = np.exp(np.median(now, axis=0))
     ax.fill_between(f, low, high, color=FAINT, alpha=0.6, lw=0, label="usual (middle 90%)")
-    ax.plot(f, latest, color=BLUE, lw=1.6, label="now")
+    ax.plot(f, latest, color=RED, lw=1.6, label="now")
     ax.set_xlabel("Hz" if s._settings["fs"] else "cycles per sample")
     ax.set_ylabel("strength of pulsing" if angle == "rhythm" else "share of energy")
     ax.set_xlim(f[0], f[-1])
@@ -504,7 +522,7 @@ def _compare_frequencies(
     if changed:
         top, ratio = s._peak_now(j, angle)
         right = top < len(f) / 2
-        ax.plot(f[top], latest[top], "o", color=BLUE, ms=8, mec="white", mew=1.5, clip_on=False)
+        ax.plot(f[top], latest[top], "o", color=RED, ms=8, mec="white", mew=1.5, clip_on=False)
         ax.annotate(
             f"{s._peak_name(angle, top)}, {_ratio(ratio)} usual",
             (f[top], latest[top]),

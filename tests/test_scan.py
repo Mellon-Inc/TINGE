@@ -11,7 +11,6 @@ from scipy.signal import lfilter
 import tingescan as tg
 from tingescan import _rules
 from tingescan._angles import describe
-from tingescan._figures import RED
 from tingescan._rules import MAX_DOUBLINGS, beginnings
 from tingescan.experimental import TimeLeft
 from tingescan.scan import RELATION_RIDGE, _nth, _relation, trailing_median
@@ -277,7 +276,8 @@ def test_too_few_running_records_to_learn_from_are_not_left_out():
 
 def _marked_rows(fig):
     """How many beginnings are marked in every row of a figure."""
-    rows = [int(q.get_ydata()[0]) for q in fig.axes[-1].lines if q.get_color() == RED]
+    lines = [q for ax in fig.axes for q in ax.lines if q.get_gid() == "change begins"]
+    rows = [int(q.get_ydata()[0]) for q in lines]
     return dict(collections.Counter(rows))
 
 
@@ -893,9 +893,31 @@ def _notes(ax):
 
 
 def _marks(ax):
-    """``{row: time}`` of the red marks."""
-    marks = [q for q in ax.lines if q.get_color() == "#ec4647"]
+    """``{row: time}`` of the marks where a change begins."""
+    marks = [q for q in ax.lines if q.get_gid() == "change begins"]
     return {int(q.get_ydata()[0]): float(q.get_xdata()[0]) for q in marks}
+
+
+def _scale(fig, ax):
+    """The values below the colour scale, once every one of them stands below its colour."""
+    scale, mesh = fig.axes[-1], ax.collections[0]
+    names = [t.get_text() for t in scale.get_xticklabels()]
+    for x, name in zip(scale.get_xticks()[1:], names[1:], strict=True):
+        assert float(mesh.norm(float(name.rstrip("x+")))) == pytest.approx(x)
+    np.testing.assert_array_equal(scale.images[0].cmap(0.5), mesh.cmap(0.5))
+    return names
+
+
+def test_the_colours_get_steadily_darker():
+    s = tg.scan(_faulty(), usual=100)
+    mesh = s.plot().axes[0].collections[0]
+    values = np.geomspace(1, 64, 200)
+    light = mesh.cmap(mesh.norm(values))[:, :3] @ [0.2126, 0.7152, 0.0722]
+    assert (np.diff(light) < 0).all() and light[0] > 0.9 and light[-1] < 0.2
+    # what is nothing out of the ordinary, down to a distance of 0, is as light as it gets
+    mesh = s.plot("x0").axes[1].collections[0]
+    np.testing.assert_array_equal(mesh.cmap(mesh.norm(0.0)), mesh.cmap(0.0))
+    assert not np.ma.is_masked(mesh.norm(np.ma.masked_invalid([0.0, 1.0])))
 
 
 def _colours(ax, rows):
@@ -922,13 +944,14 @@ def test_the_overview_shows_what_the_scan_found():
     ]
     dashed = [q for q in ax.lines if q.get_linestyle() == "--"]
     assert [q.get_xdata()[0] for q in dashed] == [100 - 399]
-    legend = [t.get_text() for t in fig.legends[0].get_texts()]
-    assert legend[0] == "usual" and legend[-1] == "change begins"
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == ["change begins"]
+    assert _scale(fig, ax) == ["usual", "2x", "3x", "5x", "10x", "20x", "50x"]
     assert _title(fig) == f"fan changed first, {ago['fan']:.0f} records ago"
 
     fig = s.plot("motor")
     ax = fig.axes[1]
     np.testing.assert_array_equal(_colours(ax, len(s.angles)), s.distance[:, 1].T)
+    assert _scale(fig, ax) == ["usual", "1x", "2x", "3x", "5x", "10x", "20x", "50x+"]
     spread = s.angles.index("spread")
     began = {c.angle: c.ago for c in s.changes() if c.sensor == "motor"}
     assert _marks(ax) == {s.angles.index(k): -v for k, v in began.items()}

@@ -1,156 +1,142 @@
 # TINGE
 
-See what stopped being usual in your sensor data: where, since when, and how.
+[![PyPI](https://img.shields.io/pypi/v/tingescan)](https://pypi.org/project/tingescan/)
+[![Python](https://img.shields.io/pypi/pyversions/tingescan)](https://pypi.org/project/tingescan/)
+[![CI](https://github.com/Mellon-Inc/tingescan/actions/workflows/ci.yml/badge.svg)](https://github.com/Mellon-Inc/tingescan/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Mellon-Inc/tingescan)](https://github.com/Mellon-Inc/tingescan/blob/main/LICENSE)
 
-![One sensor of a machine seen from nine angles: spread, spikes, rhythm and relation left usual, the others did not](docs/images/quick_look_motor.png)
+**Time-series Inspection for Nascent and Gradual Excursions**: see where, since when, and how
+your sensor data left its usual state.
 
-TINGE learns the first records of a machine as *usual* and measures every later one
-against them, from several angles: how much a sensor varies, how peaky it is, which
-frequencies carry its energy, how it relates to the other sensors, and more. The answer is
-a table and four figures. No labels and no thresholds are needed.
+One call. No labels. CPU only.
 
-It shows changes. It does not predict failures, it misses changes, and it marks some of normal
-operation: [how well it does](#how-well-it-does) says how often.
+![Heat map of six sensors over 300 records: the motor departs from usual first, then the gearbox, then the bearing](docs/images/quick_look.png)
 
-Status: an early release. The API may still change before version 1.0.
+- **Where, since when, and how.** One call ranks the sensors by when they changed, dates each change
+  and names its kind: wilder, more peaks, pulsing at 40 Hz
+- **Ten angles on every sensor**, from level and spread to spectrum, rhythm and the relation to the
+  other sensors, on one common scale: 1x is the edge of usual
+- **Vibration and process data alike.** Takes short records at 20 kHz or one long table of
+  temperatures and pressures
+- **Fast.** 190,454 rows of 7 sensors take 0.6 s on one 2.1 GHz CPU core
+- **Pure NumPy, SciPy and Matplotlib.** No deep learning, no GPU
 
-## Install
+## Table of Contents
 
-Python 3.11 or later. The package is called `tingescan`; `tinge` on PyPI is another project:
+- [Quick Start](#quick-start)
+- [Your Own Data](#your-own-data)
+- [How It Works](#how-it-works)
+- [The Angles](#the-angles)
+- [A Real Machine](#a-real-machine)
+- [Evaluation](#evaluation)
+- [API Reference](#api-reference)
+- [Limitations](#limitations)
+- [License](#license)
+
+## Quick Start
 
 ```bash
 pip install tingescan
 ```
 
-## Quick look
-
 ```python
 import numpy as np
 import tingescan as tg
 
-# made-up vibration: 300 records of 2048 samples from 3 sensors; the motor starts to pulse
+# ── Six vibration sensors: 300 records of 2,048 samples ──────
 rng = np.random.default_rng(0)
-X = rng.normal(size=(300, 2048, 3))
-pulse = 1 + np.sin(2 * np.pi * 40 * np.arange(2048) / 1000)
-for i in range(200, 300):
-    X[i, :, 1] *= 1 + (i - 200) / 100 * pulse
+X = rng.normal(size=(300, 2048, 6))
 
-scan = tg.scan(X, usual=100, names=["pump", "motor", "fan"], fs=1000)
+# ── A 40 Hz pulse grows in the motor, then spreads ───────────
+names = ["pump", "motor", "gearbox", "bearing", "fan", "casing"]
+onset = np.array([np.inf, 160, 200, 240, np.inf, np.inf])
+pulse = 1 + np.sin(2 * np.pi * 40 * np.arange(2048) / 1000)
+for i in range(300):
+    X[i] *= 1 + np.outer(pulse, np.maximum(i - onset, 0) / 100)
+
+# ── Learn the first 100 records, measure the rest ────────────
+scan = tg.scan(X, usual=100, names=names, fs=1000)
 print(scan)
 ```
 
 ```text
-Scan: 3 sensors x 9 angles, 300 records (first 100 learned as usual)
+Scan: 6 sensors x 9 angles, 300 records (first 100 learned as usual)
 
-sensor    now           began  what changed
-motor     33x  81 records ago  spread: wilder
-pump    usual               -  -
-fan     usual               -  -
+sensor     now            began  what changed
+motor      39x  120 records ago  spread: wilder
+gearbox    34x   81 records ago  spread: wilder
+bearing    22x   41 records ago  spread: wilder
+fan      usual                -  -
+casing   usual                -  -
+pump     usual                -  -
 
-Changed, first to change first: motor
+Changed, first to change first: motor, gearbox, bearing
 Figures: .plot(), .plot('motor')   All changes: .changes()
 ```
 
-`33x` is the size of the change next to the sensor's usual variation, and a change begins when
-it stays at 3x or more. Three figures show it:
+Four figures take you from the whole machine to a single frequency:
 
 ```python
-scan.plot()  # where and since when: every sensor over time
-scan.plot("motor")  # how: one sensor from every angle, the figure at the top
+scan.plot()  # every sensor over time: the figure at the top
+scan.plot("motor")  # one sensor from every angle
 scan.compare("motor", "rhythm")  # one angle, usual against now
+scan.replay("motor")  # is it rare? now against forgotten pieces of usual
 ```
 
-![Every sensor over time: motor changed 81 records ago, pump and fan are usual](docs/images/quick_look.png)
+![The motor from nine angles: spread, spikes, rhythm and relation left usual](docs/images/quick_look_motor.png)
 
-![The motor now pulses at 40 Hz, 15 times as strongly as usual](docs/images/quick_look_rhythm.png)
+| `scan.compare("motor", "rhythm")` | `scan.replay("motor")` |
+|---|---|
+| ![The motor now pulses at 40 Hz, 23 times as strongly as usual](docs/images/quick_look_rhythm.png) | ![The motor's spread strayed up to 70x, forgotten pieces of usual up to 1.1x](docs/images/quick_look_replay.png) |
 
-A fourth figure shows how rare the change is. It forgets one piece of usual at a time, learns from
-the rest and measures the piece as if it were new. A healthy machine strays past what is remembered
-then, too, and the figure shows whether the records after usual went farther. It explains a change, and
-does not decide which sensors are listed:
+## Your Own Data
 
 ```python
-scan.replay("motor")  # after usual against pieces of it, on the angle that changed most
+from pathlib import Path
+
+import pandas as pd
+
+# ── One long table: temperatures, pressures, currents ────────
+df = pd.read_csv("sensors.csv", index_col="time", parse_dates=True)
+scan = tg.scan(df, usual=20_000, window=180, step=90)
+
+# ── One file per record: vibration ───────────────────────────
+files = sorted(Path("records").glob("*.npy"))  # each (n_samples, n_sensors)
+scan = tg.scan((np.load(f) for f in files), usual=240, fs=20_000)
+
+# ── A batch process: learn whole normal runs as well ─────────
+scan = tg.scan(run, usual=600, earlier_runs=[monday, tuesday])
 ```
 
-![The motor's spread strayed up to 45x, forgotten pieces of usual up to 1.2x](docs/images/quick_look_replay.png)
+The choice that matters most is `usual`: how many records, or rows of a table, to learn from. Take a
+stretch that holds everything the machine normally does, and at least 50 records.
+[The guide](docs/guide.md) covers standstills, setpoints, seasons and how much to learn.
 
-They are matplotlib figures: a notebook shows the one a cell ends with, and `.savefig("name.png")`
-saves them. The figure of one sensor gives each angle a scale of its own, on which a change begins at
-1x, the edge of usual, so its dates can differ from the table's. `scan.changes()` lists every lasting
-change of every sensor and angle, and `scan.to_frame()` gives the table as a pandas DataFrame.
+## How It Works
 
-## Your own data
+Let `v` be what one angle reads on one record of one sensor. TINGE measures how far `v` lies from its
+usual values, in units of how far it strayed while the machine was running normally:
 
-`tg.scan` takes two kinds of data:
-
-- **Records**: short stretches taken again and again, such as a second of vibration every
-  ten minutes or one machine cycle after another. Pass an array of shape
-  `(n_records, n_samples, n_sensors)`, or a generator that reads one file after another:
-  `tg.scan((np.load(f) for f in files), usual=240, fs=20000)`.
-- **One long table** of shape `(n_times, n_sensors)`, such as temperatures and pressures in a
-  DataFrame. It is cut into records of `window` rows. Column names and a date index are used:
-  `tg.scan(df, usual=20_000, window=180, step=90)`.
-
-`usual` says how many records, or rows of a table, to learn from. Choose a stretch in which the
-machine ran normally in all its usual ways, 50 records or more, or 200 if they overlap as they do by
-default in a long table. What is missing from it, such as
-a second product or the summer, will be marked as a change later.
-
-A process that starts, runs and ends, such as a batch, changes all the time, and its beginning does
-not show what is usual later. Give it whole normal runs too, if possible made under the same
-conditions: `tg.scan(run, usual=600, earlier_runs=[monday, tuesday])`. They are learned together with
-the first rows of `run`; the table and the figures are about `run` only. For a plant that runs without
-a break, learn the stretch right before instead.
-
-A warning tells when slow sensors have hardly gone up and down in the part of `X` learned as usual. It
-is not given with `earlier_runs`.
-
-## A real machine
-
-[`examples/air_compressor.py`](examples/air_compressor.py) downloads seven months of data from the
-air compressor of a metro train (208 MB, [MetroPT-3](https://doi.org/10.24432/C5VW3R), CC BY 4.0;
-it needs pandas), learns three weeks as usual and looks at the week after, which ends in an air leak:
-
-```python
-# part: four weeks, one row every 10 seconds; the first n_usual rows are the three weeks.
-# Records of 30 minutes, one every 15; a running median over 4 records calms them, and a
-# change counts when it lasts 16 records, or fewer at the end of the data
-scan = tg.scan(part, usual=n_usual, window=180, step=90, smooth=4, hold=16)
+```
+distance = |v − median| / (spread × edge)
 ```
 
-```text
-Scan: 7 sensors x 8 angles, 1,908 records (first 1,405 learned as usual)
-Left out: 207 records in or next to a standstill
+1. **Describe.** Every record is summarised from up to ten [angles](#the-angles). A running median
+   over the latest records steadies each of them
+2. **Learn usual.** The first half of the usual records sets the median and the spread (scaled MAD) of
+   every angle. The second half sets the edge: the farthest that an unseen normal record strayed, plus
+   a margin that grows as fewer records were learned
+3. **Measure.** Every later record gets a distance on every angle. `1x` is the edge of usual
+4. **Combine.** In vibration, a sensor's size is the mean of its two most changed angles on a log
+   scale, relative to normal variation. In process data, each sensor is predicted from all the others,
+   and its size is mainly what the prediction misses, so that a somewhat larger load, which moves all
+   sensors together, stays usual
+5. **Date.** A change begins where the size reaches 3x, beyond the edge of usual, and holds for 80% of the
+   next `hold` records. Sensors are listed in the order in which they changed
+6. **Replay.** Pieces of usual are forgotten one at a time and measured as if they were new, which shows
+   how far a healthy machine strays under the same test
 
-sensor             now          began  what changed
-H1                  3x  3.0 hours ago  spread: calmer
-Reservoirs          6x              -  not beyond the edge of usual
-TP3                 6x              -  not beyond the edge of usual
-Oil_temperature     6x              -  not beyond the edge of usual
-TP2              usual              -  -
-DV_pressure      usual              -  -
-Motor_current    usual              -  -
-
-Changed, first to change first: H1
-Figures: .plot(), .plot('H1')   All changes: .changes()
-```
-
-![Seven sensors of an air compressor over four weeks: H1 changed three hours before the end](docs/images/air_compressor.png)
-
-White stripes are gaps in the recording and records left out. The leak was reported from 14:30 to
-19:00, where the data shown here end. That day, until 14:25, the compressor went back and forth
-between pumping and idling every few minutes; then it pumped without a break until 18:53. That is why
-H1 became *calmer*. The pressure in the reservoirs fell from about 10 to about 6. Reservoirs and TP3
-had briefly been even farther from what the others predict during the three weeks learned, so their
-change is large but not marked. TINGE dates the change to 15:57, almost an hour and a half after
-the reported start.
-
-Four leaks were reported in these seven months. TINGE marks two, both after the reported start,
-and nothing in the other two. It also marks 1 of 21 normal weeks. Its settings were tuned on these
-data.
-
-## The angles
+## The Angles
 
 | angle | what it looks at |
 |---|---|
@@ -161,13 +147,12 @@ data.
 | `spikes` | sharp peaks |
 | `smoothness` | how alike neighbouring samples are |
 | `spectrum` | which frequencies carry the energy (records of 256 samples or more) |
-| `rhythm` | regular pulsing of the amplitude (records of 2048 samples or more) |
+| `rhythm` | regular pulsing of the amplitude (records of 2,048 samples or more) |
 | `relation` | what the other sensors predict (two sensors or more) |
 | `moves` | sudden moves that neither its own past nor the other sensors explain (a long table of two slow sensors or more) |
 
-Add your own next to these: a function that turns one record into one number per sensor, or one
-of the [transforms](docs/parts.md), whose output is summed up by its mean and spread. They appear
-in the table and the figures like the built-in ones, and count towards the size of a change:
+Add your own: a function that turns one record into one number per sensor, or one of the
+[transforms](docs/parts.md). It appears in the table and the figures like the built-in ones.
 
 ```python
 scan = tg.scan(
@@ -180,98 +165,77 @@ scan = tg.scan(
 )
 ```
 
-In a table of slow signals, and in records shorter than 256 samples, `relation` counts most: every
-sensor is predicted from all others at the same moment, and it has changed when it stops following
-them. The other angles are shown, but count only for a sensor that the others never predicted, or
-where they are far out (over 8x in the figure of one sensor), and then by the share of the sensor's
-variation that the others leave unexplained. Your own angles always count. So
-a sensor that moves on its own is marked even if it stays within its usual range, and a somewhat
-larger load that moves all sensors together is not. In fast signals, such as vibration, the angles of
-each sensor count and `relation` is only shown.
+## A Real Machine
 
-When somebody turns a valve by hand, the flow follows it as always, and `relation` can miss it.
-`moves` looks for that: it predicts how every sensor moves over a third of a record from where all
-sensors stood before, where they were heading, and how the others move meanwhile. It counts as much
-as `relation`. If the recording has pauses, use a date index or pass `time=`, or what happened during
-a pause looks like a sudden move. `moves` is not there with fewer than 15 usual rows per sensor, or
-when most stretches without a pause are shorter than a record.
+Four weeks of the air compressor of a metro train
+([MetroPT-3](https://doi.org/10.24432/C5VW3R), CC BY 4.0), three of them learned as usual:
 
-## How well it does
+![Seven sensors of an air compressor over four weeks: H1 changed three hours before the end](docs/images/air_compressor.png)
 
-Read a mark as a place to look, not as a warning, and do not read "usual" as "nothing changed".
-The present rules were judged twice on real machines they had never seen, with pass lines set
-beforehand, and did not pass: on a
-[batch distillation column in a laboratory](https://doi.org/10.5281/zenodo.22250958) and on 14
-[oil wells at sea](https://doi.org/10.6084/m9.figshare.29205836), after tuning on other wells of the
-same collection.
+An air leak was reported from 14:30 to 19:00 on the last day. TINGE dates the change of H1 to 15:57,
+when the compressor, which had been switching every few minutes, pumped without a break. White stripes
+are gaps in the recording and standstills. Over the seven months of the recording, on which the settings
+were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
+[`examples/air_compressor.py`](examples/air_compressor.py) downloads the data and reproduces the figure.
 
-| | line | distillation | oil wells |
-|---|---|---|---|
-| things that happened, marked | 70% | 30 of 37 (81%) | 18 of 32 (56%) |
-| normal stretches marked | at most 10% | 34 of 72 (47%) | 6 of 60 (10%) |
-| gap between these two shares, in points; best of four simple rules | no smaller | 34; 54 | 46; 39 |
-| the first sensor listed had begun about when it happened | 60% | 19 of 37 (51%) | 12 of 32 (38%) |
-| a sensor named in the log among the first three | 50% | 14 of 28 (50%) | not known |
+## Evaluation
 
-- In the wells it missed 14 of the 32. Marking a mean that is 3 times its usual spread away finds 9 of
-  these, but also marks 38 of the 60 normal stretches. Deposits that take days to build up are not
-  among the 32: it marked 4 of 28.
-- The 10% in the wells is reached only because one well, with 18 of the 60 normal stretches, has no
-  mark. Without that well it is 6 of 42 (14%).
-- A batch changes from its start to its end, so the first part of one run is not all that is usual.
-  With one more normal run learned (`earlier_runs`), the same rules marked 27 of the 37 disturbances
-  and 4 of the 72 normal stretches. That was tried after the judgement, so it proves nothing yet, but
-  it shows what matters most: **learn from a stretch that holds everything the machine normally does.**
+Share of cases that TINGE marks on four public data sets. None of these cases had a part in setting its
+rules; other wells of the oil collection had.
 
-Later the same rules were run beside another method on two more sets of data, with no pass lines of
-their own. In district heating, 8 of the 54 weeks up to the report of a fault and 0 of 65 normal ones
-had marks; in hard disks, 104 of 348 that failed and 25 of 389 that kept running. So most faults came
-without a mark. And about half of these cases were chosen because something failed: where failures are
-rare, most marks would be on healthy machines.
+| data | events marked | normal stretches marked |
+|---|:---:|:---:|
+| [Oil wells](https://doi.org/10.6084/m9.figshare.29205836), 14 wells at sea, slow drifts counted apart | 18 of 32 (56%) | 6 of 60 (10%) |
+| [Batch distillation](https://doi.org/10.5281/zenodo.22250958), laboratory column | 30 of 37 (81%) | 34 of 72 (47%) |
+| [District heating](https://doi.org/10.5281/zenodo.19496480), week up to a fault report | 8 of 54 (15%) | 0 of 65 (0%) |
+| [Hard disks](https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data), two weeks before failure | 104 of 348 (30%) | 25 of 389 (6%) |
 
-[docs/evidence.md](docs/evidence.md) has every judgement on public data so far, on wind turbines, an
-air compressor, a testbed, this column and these wells, and that comparison, with the numbers of
-simpler rules next to them.
+The first two had targets set beforehand, 70% of events and at most 10% of normal stretches, and
+neither met both. A batch differs from its start to its end: with one more normal run learned
+(`earlier_runs`), the column gives 27 of 37 and 4 of 72, a setting tried after the first result.
+[docs/evidence.md](docs/evidence.md) has the protocol, all judgements and the baselines.
 
-## Good to know
+## API Reference
 
-- A change is not a failure. A new product, load or season also stops being usual.
-  `common=True` takes away what most sensors share, for five or more alike sensors.
-- It compares sensors of one machine. It does not tell which of several machines will fail.
-- Records in which most of the sensors that usually move stand still, as when the machine is
-  off, are left out, and the table says how many (`scan.left_out`). Sensors that keep trembling
-  when the machine is off are not recognised: leave such records out yourself.
-- `began` is when the change that is there now began. If the sensor left usual and came back
-  before that, the table says so: "2nd time". The figures mark every beginning.
-- Records shorter than 256 samples are kept in memory whole, also when they come from a generator.
+### `tg.scan(X, usual=0.25, *, names, time, unit, fs, window, step, smooth, hold, common, angles, earlier_runs)`
 
-In slow tables:
+| parameter | description |
+|---|---|
+| `X` | records `(n_records, n_samples, n_sensors)`, an iterable of records, or a table `(n_times, n_sensors)` |
+| `usual` | records, or rows of a table, to learn from: a count, or a share of `X` |
+| `names`, `time`, `unit` | sensor names and times; taken from a DataFrame |
+| `fs` | samples per second inside a record, to name frequencies in Hz |
+| `window`, `step` | rows per record of a table, and rows from one record to the next |
+| `smooth`, `hold` | records in the running median, and records that a change must last |
+| `common` | take away what most sensors share, for five or more alike sensors |
+| `angles` | angles of your own, by name |
+| `earlier_runs` | whole normal runs to learn before `X` |
 
-- A sensor that never moved while usual, such as a setpoint or a switch, is not judged when it moves:
-  nothing was learned about how rare that is. The table says when it first moved. Changes that
-  begin right after it may be the machine's answer to it.
-- The less was learned, the larger a change must be to be marked. With 200 records' worth of rows, a
-  sensor must go twice as far beyond its usual range as with very many; with 80, three times.
-- A sensor that stops following the others is left out of what they are compared with, so that
-  healthy sensors are rarely marked for it. With two sensors, with two that only follow each
-  other, or when half of them change at once, TINGE cannot tell who left whom. When a sensor
-  turns noisy, those that follow it are marked more often.
-- Sensors that change together and still follow each other can go unmarked: five of 20 simulated
-  sensors on one part were missed when the load of that part swung three times wider.
-  `scan.changes()` lists such a change, and a scan of one sensor alone often marks it.
-- A load far beyond anything learned marks many sensors.
-- Sensors that each wander slowly on their own, with no load in common, are marked more often
-  while nothing is wrong: learn from a stretch that is long compared with their swings.
+**Returns** a `Scan`:
 
-In fast signals one fault moves the `relation` angle of healthy sensors too: read it together with
-the others.
+| member | description |
+|---|---|
+| `print(scan)`, `.to_frame()` | the table, as text or as a pandas DataFrame |
+| `.changed` | names of the changed sensors, first to change first |
+| `.changes()` | every lasting change of every sensor and angle |
+| `.plot()`, `.plot(sensor)` | heat map of all sensors, or of one sensor from every angle |
+| `.compare(sensor, angle)` | usual against now |
+| `.replay(sensor, angle=None)` | now against forgotten pieces of usual |
 
-## More
+Figures are Matplotlib figures: a notebook shows them, and `.savefig("name.png")` saves them.
 
-- [Transforms and detectors](docs/parts.md): the pieces underneath, for one anomaly score per time.
-- [Time left](docs/time-left.md) (experimental): given past failures, how long before them the
-  machine looked like it does now. Tested on simulated engines only.
-- [Evidence](docs/evidence.md): what it found and missed on public data.
+Also in the package: [transforms and detectors](docs/parts.md) that give one anomaly score per time, and
+an experimental estimate of the [time left](docs/time-left.md) from past failures, tested on simulated
+engines.
+
+## Limitations
+
+- **Changes, not failures.** TINGE describes how data differ from usual. A new product, load or season
+  differs too, and many faults leave no mark
+- **Slow drifts.** Salt deposits that build up over days in the oil wells were marked in 4 of 28 cases
+- **Sensors that change together.** In process data, sensors on one part that still follow each other can
+  go unmarked. `scan.changes()` lists them
+- **Setpoints.** A sensor that never moved while usual is reported when it first moves, and not judged
 
 ## License
 
