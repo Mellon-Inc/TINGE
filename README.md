@@ -156,9 +156,9 @@ distance = |v − median| / (spread × edge)
    and at least two spreads (one for the spectrum). In process data the margin grows as less was learned
 3. **Measure.** Every later record gets a distance on every angle. `1x` is the edge of usual
 4. **Combine.** In vibration, a sensor's size is the mean of its two most changed angles on a log
-   scale, relative to normal variation (`level` and `relation` are shown and not counted). In process data, each sensor is predicted from all the others,
-   and its size is mainly what the prediction misses, so that a somewhat larger load, which moves all
-   sensors together, stays usual
+   scale, relative to normal variation (`level` and `relation` are shown and not counted). In process
+   data, each sensor is predicted from all the others, and its size is mainly what the prediction
+   misses, so that a somewhat larger load, which moves all sensors together, stays usual
 5. **Date.** A change begins where the size reaches 3x, beyond the edge of usual, and holds for 80% of the
    next `hold` records. Sensors are listed in the order in which they changed
 6. **Replay.** Pieces of usual are forgotten one at a time and measured as if they were new, which shows
