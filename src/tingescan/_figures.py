@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 INK, SUB, FAINT, GRID = "#191919", "#666666", "#c9c9c9", "#e8e8e8"
 RED, BLUE, PALE = "#e2484f", "#257de0", "#9a9a9a"
-# from usual to far out, in even steps of lightness: it also reads in grey and when colour blind
+# from usual to far out, darker all the way, so that it can be read without telling hues apart
 HEAT = LinearSegmentedColormap.from_list(
     "tinge", ["#f3f4f5", "#fde3cf", "#fcbf93", "#f78a63", "#e2484f", "#a81f5c", "#4d1150"], 512
 )
@@ -353,6 +353,7 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
         )
         top.set_ylabel("variation (std)" if s._fast else "level")
         top.grid(axis="y", color=GRID, lw=0.7)
+        top.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.10g}"))
         _usual_line(top, s, x)
         learned = "learned as usual" if s.n_usual > e else "usual: learned from earlier runs"
         top.text(0, 1.02, learned, transform=top.transAxes, va="bottom", fontsize=9, color=SUB)

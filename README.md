@@ -14,7 +14,7 @@ One call. No labels. CPU only.
 
 - **Where, since when, and how.** One call ranks the sensors by when they changed, dates each change
   and names its kind: wilder, more peaks, pulsing at 40 Hz
-- **Ten angles on every sensor**, from level and spread to spectrum, rhythm and the relation to the
+- **Up to nine angles on every sensor**, from level and spread to spectrum, rhythm and the relation to the
   other sensors, on one common scale: 1x is the edge of usual
 - **Vibration and process data alike.** Takes short records at 20 kHz or one long table of
   temperatures and pressures
@@ -38,6 +38,8 @@ One call. No labels. CPU only.
 ```bash
 pip install tingescan
 ```
+
+Python 3.11 or later. The package is `tingescan`; `tinge` on PyPI is another project.
 
 ```python
 import numpy as np
@@ -121,11 +123,11 @@ usual values, in units of how far it strayed while the machine was running norma
 distance = |v − median| / (spread × edge)
 ```
 
-1. **Describe.** Every record is summarised from up to ten [angles](#the-angles). A running median
+1. **Describe.** Every record is summarised from up to nine [angles](#the-angles). A running median
    over the latest records steadies each of them
 2. **Learn usual.** The first half of the usual records sets the median and the spread (scaled MAD) of
-   every angle. The second half sets the edge: the farthest that an unseen normal record strayed, plus
-   a margin that grows as fewer records were learned
+   every angle. The second half sets the edge: the farthest that a normal record strayed, plus a margin,
+   and at least two spreads (one for the spectrum). In process data the margin grows as less was learned
 3. **Measure.** Every later record gets a distance on every angle. `1x` is the edge of usual
 4. **Combine.** In vibration, a sensor's size is the mean of its two most changed angles on a log
    scale, relative to normal variation. In process data, each sensor is predicted from all the others,
@@ -173,27 +175,30 @@ Four weeks of the air compressor of a metro train
 ![Seven sensors of an air compressor over four weeks: H1 changed three hours before the end](docs/images/air_compressor.png)
 
 An air leak was reported from 14:30 to 19:00 on the last day. TINGE dates the change of H1 to 15:57,
-when the compressor, which had been switching every few minutes, pumped without a break. White stripes
-are gaps in the recording and standstills. Over the seven months of the recording, on which the settings
-were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
+when the compressor, which had switched every few minutes until 14:25, was pumping without a break. White
+stripes are gaps in the recording and standstills. Over the seven months of the recording, on which the
+settings were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
 [`examples/air_compressor.py`](examples/air_compressor.py) downloads the data and reproduces the figure.
 
 ## Evaluation
 
-Share of cases that TINGE marks on four public data sets. None of these cases had a part in setting its
-rules; other wells of the oil collection had.
+Share of cases that TINGE marks on public data. None of these cases had a part in setting its rules; other
+wells of the oil collection had.
 
 | data | events marked | normal stretches marked |
 |---|:---:|:---:|
 | [Oil wells](https://doi.org/10.6084/m9.figshare.29205836), 14 wells at sea, slow drifts counted apart | 18 of 32 (56%) | 6 of 60 (10%) |
 | [Batch distillation](https://doi.org/10.5281/zenodo.22250958), laboratory column | 30 of 37 (81%) | 34 of 72 (47%) |
-| [District heating](https://doi.org/10.5281/zenodo.19496480), week up to a fault report | 8 of 54 (15%) | 0 of 65 (0%) |
-| [Hard disks](https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data), two weeks before failure | 104 of 348 (30%) | 25 of 389 (6%) |
 
-The first two had targets set beforehand, 70% of events and at most 10% of normal stretches, and
-neither met both. A batch differs from its start to its end: with one more normal run learned
+The targets, set beforehand, were 70% of events and at most 10% of normal stretches; neither set met
+both. A batch differs from its start to its end: with one more normal run learned
 (`earlier_runs`), the column gives 27 of 37 and 4 of 72, a setting tried after the first result.
-[docs/evidence.md](docs/evidence.md) has the protocol, all judgements and the baselines.
+
+Beside another method, on cases of which about half were chosen for their fault, TINGE marked 8 of 54
+[district heating](https://doi.org/10.5281/zenodo.19496480) records that end in a fault report and 0 of 65
+others, and 104 of 348 [hard disks](https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data)
+that failed and 25 of 389 that kept running. Where failures are rare, most marks would be on healthy
+machines. [docs/evidence.md](docs/evidence.md) has the protocol, all judgements and the baselines.
 
 ## API Reference
 
@@ -217,7 +222,7 @@ neither met both. A batch differs from its start to its end: with one more norma
 |---|---|
 | `print(scan)`, `.to_frame()` | the table, as text or as a pandas DataFrame |
 | `.changed` | names of the changed sensors, first to change first |
-| `.changes()` | every lasting change of every sensor and angle |
+| `.changes()` | the latest lasting change of every sensor and angle |
 | `.plot()`, `.plot(sensor)` | heat map of all sensors, or of one sensor from every angle |
 | `.compare(sensor, angle)` | usual against now |
 | `.replay(sensor, angle=None)` | now against forgotten pieces of usual |
@@ -226,16 +231,22 @@ Figures are Matplotlib figures: a notebook shows them, and `.savefig("name.png")
 
 Also in the package: [transforms and detectors](docs/parts.md) that give one anomaly score per time, and
 an experimental estimate of the [time left](docs/time-left.md) from past failures, tested on simulated
-engines.
+engines only.
 
 ## Limitations
 
-- **Changes, not failures.** TINGE describes how data differ from usual. A new product, load or season
-  differs too, and many faults leave no mark
+- **Changes, not failures.** TINGE shows changes and does not predict failures. A new product, load or
+  season is a change too, and many faults leave no mark. Read a mark as a place to look
 - **Slow drifts.** Salt deposits that build up over days in the oil wells were marked in 4 of 28 cases
 - **Sensors that change together.** In process data, sensors on one part that still follow each other can
   go unmarked. `scan.changes()` lists them
-- **Setpoints.** A sensor that never moved while usual is reported when it first moves, and not judged
+- **Averages of vibration.** In fast signals `level` is shown and not counted; `scan.changes()` lists it
+- **Setpoints.** In process data, a sensor that never moved while usual is reported when it
+  first moves, and not judged
+
+## Status
+
+An early release. The API may still change before version 1.0.
 
 ## License
 

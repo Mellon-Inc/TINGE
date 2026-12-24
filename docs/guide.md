@@ -44,6 +44,7 @@ are not recognised: leave such records out yourself.
   the table says so: "2nd time". The figures mark every beginning.
 - "Not beyond the edge of usual" means that a change is large next to the typical variation, but the
   sensor had been as far out while usual.
+- Read a mark as a place to look, not as a warning, and do not read "usual" as "nothing changed".
 - `scan.replay` explains a change. It does not decide which sensors are listed.
 - `common=True` takes away what most sensors share, such as a new product or season, for five or more
   alike sensors.
@@ -78,5 +79,9 @@ than a record.
 
 ## Fast signals
 
-In fast signals, such as vibration, the angles of each sensor count and `relation` is only shown. One fault
-moves the `relation` angle of healthy sensors too: read it together with the others.
+In fast signals, such as vibration, the angles of each sensor count, except `level` and `relation`: these
+are only shown, and `scan.changes()` lists them. One fault moves the `relation` angle of healthy sensors
+too: read it together with the others.
+
+Records of 256 samples or more are treated as fast signals, also those cut from a table with such a
+`window`. For temperatures, pressures and the like, keep `window` below 256 rows.
