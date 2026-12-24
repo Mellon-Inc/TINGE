@@ -2,8 +2,8 @@
 
 [![PyPI](https://img.shields.io/pypi/v/tingescan)](https://pypi.org/project/tingescan/)
 [![Python](https://img.shields.io/pypi/pyversions/tingescan)](https://pypi.org/project/tingescan/)
-[![CI](https://github.com/Mellon-Inc/tingescan/actions/workflows/ci.yml/badge.svg)](https://github.com/Mellon-Inc/tingescan/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/Mellon-Inc/tingescan)](https://github.com/Mellon-Inc/tingescan/blob/main/LICENSE)
+[![CI](https://github.com/Mellon-Inc/TINGE/actions/workflows/ci.yml/badge.svg)](https://github.com/Mellon-Inc/TINGE/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Mellon-Inc/TINGE)](https://github.com/Mellon-Inc/TINGE/blob/main/LICENSE)
 
 **Time-series Inspection for Nascent and Gradual Excursions**: see where, since when, and how
 your sensor data left its usual state.

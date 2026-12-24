@@ -46,9 +46,9 @@ pyod = ["pyod>=2.0"]
 flair = ["flaircast>=0.6"]
 
 [project.urls]
-Repository = "https://github.com/Mellon-Inc/tingescan"
-Issues = "https://github.com/Mellon-Inc/tingescan/issues"
-Evidence = "https://github.com/Mellon-Inc/tingescan/blob/main/docs/evidence.md"
+Repository = "https://github.com/Mellon-Inc/TINGE"
+Issues = "https://github.com/Mellon-Inc/TINGE/issues"
+Evidence = "https://github.com/Mellon-Inc/TINGE/blob/main/docs/evidence.md"
 
 [dependency-groups]
 dev = [
@@ -75,11 +75,11 @@ path = "README.md"
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '!\[([^\]]*)\]\((?!https?://)([^)]+)\)'
-replacement = '![\1](https://raw.githubusercontent.com/Mellon-Inc/tingescan/v$HFPR_VERSION/\2)'
+replacement = '![\1](https://raw.githubusercontent.com/Mellon-Inc/TINGE/v$HFPR_VERSION/\2)'
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '(?<!!)\[([^\]]*)\]\((?!https?://|#)([^)]+)\)'
-replacement = '[\1](https://github.com/Mellon-Inc/tingescan/blob/v$HFPR_VERSION/\2)'
+replacement = '[\1](https://github.com/Mellon-Inc/TINGE/blob/v$HFPR_VERSION/\2)'
 
 [tool.ruff]
 line-length = 100
