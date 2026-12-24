@@ -98,7 +98,7 @@ def pipeline(X: np.ndarray, scan: tg.Scan) -> Figure:
             ("(a) Records", f"{name}: a usual one, and the latest"),
             ("(b) Describe", "one angle: spread, on a log scale"),
             ("(c) Measure", "distance from usual on every angle"),
-            ("(d) Date", "the two most changed angles together"),
+            ("(d) Date", "the two most changed angles that count"),
         ]
         for ax, (head, sub) in zip(axes, heads, strict=True):
             ax.text(0, 1.17, head, transform=ax.transAxes, fontsize=12, weight=strong)

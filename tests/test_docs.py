@@ -60,12 +60,15 @@ def test_links_and_images_exist():
 
 def test_the_japanese_readme_has_the_same_code_and_sections():
     english, japanese = ((ROOT / n).read_text("utf-8") for n in ("README.md", "README_ja.md"))
-    for pattern in (r"^```.*?^```", r"^#+ ", r"\]\(https?://[^)]+\)", r"\]\([^)#]+\.(?:png|gif)\)"):
+    english = english.replace("(README_ja.md)", "(README.md)")
+    # code, headings, list items, table rows, links and images
+    for pattern in (r"^```.*?^```", r"^#+ ", r"^(?:-|\d\.) ", r"^\|", r"\]\([^)#]+\)"):
         found = [re.findall(pattern, text, re.S | re.M) for text in (english, japanese)]
         assert found[0] == found[1]
-    for anchor in re.findall(r"\]\(#([^)]+)\)", japanese):
-        heads = re.findall(r"^#+ (.+)$", japanese, re.M)
-        assert anchor in [h.lower().replace(" ", "-") for h in heads]
+    for text in (english, japanese):
+        heads = re.findall(r"^#+ (.+)$", text, re.M)
+        for anchor in re.findall(r"\]\(#([^)]+)\)", text):
+            assert anchor in [h.lower().replace(" ", "-") for h in heads]
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -114,5 +117,7 @@ def test_the_notebooks_run(name, tmp_path, monkeypatch, capsys):
     printed = capsys.readouterr().out
     if name == "quickstart":  # the table that the README shows, and the one of the process data
         assert _output("README.md") in printed
+        stored = [o.get("text", []) for c in cells for o in c.get("outputs", [])]
+        assert _output("README.md") in ["".join(text) for text in stored]
         assert names["scan"].changed == ["motor", "gearbox", "bearing"]
         assert "first to change first: pressure\n" in printed
