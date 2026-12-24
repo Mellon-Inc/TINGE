@@ -87,6 +87,9 @@ def _style(*texts: str | None) -> Iterator[str]:
         "savefig.facecolor": "white",
         **spines,
     }
+    # Load the backend first: the one of notebooks turns interactive mode on as it loads, and
+    # rc_context would turn it off again, so that later plots of the user would not appear.
+    plt.draw_if_interactive()
     with mpl.rc_context(style):
         yield strong
 
