@@ -84,4 +84,5 @@ are only shown, and `scan.changes()` lists them. One fault moves the `relation` 
 too: read it together with the others.
 
 Records of 256 samples or more are treated as fast signals, also those cut from a table with such a
-`window`. For temperatures, pressures and the like, keep `window` below 256 rows.
+`window`. For temperatures, pressures and the like, keep `window` below 256 rows. Without
+`window` it is estimated from the data and can be larger; then set it yourself.

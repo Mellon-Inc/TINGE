@@ -353,7 +353,7 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
         )
         top.set_ylabel("variation (std)" if s._fast else "level")
         top.grid(axis="y", color=GRID, lw=0.7)
-        top.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.10g}"))
+        top.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.12g}"))
         _usual_line(top, s, x)
         learned = "learned as usual" if s.n_usual > e else "usual: learned from earlier runs"
         top.text(0, 1.02, learned, transform=top.transAxes, va="bottom", fontsize=9, color=SUB)

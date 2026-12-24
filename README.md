@@ -31,6 +31,7 @@ One call. No labels. CPU only.
 - [Evaluation](#evaluation)
 - [API Reference](#api-reference)
 - [Limitations](#limitations)
+- [Status](#status)
 - [License](#license)
 
 ## Quick Start
