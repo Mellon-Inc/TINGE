@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+.DS_Store
+
+# TSB-AD downloads (benchmarks/tsb_ad/reproduce_analysis.py)
+data/
+
+# early-warning benchmark outputs (benchmarks/early_warning/reproduce_analysis.py)
+benchmarks/early_warning/results/
+# outputs of the other benchmark scripts
+benchmarks/*/results/
+# the download of examples/air_compressor.py
+metropt3.zip
