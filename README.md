@@ -2,15 +2,19 @@
 
 [![PyPI](https://img.shields.io/pypi/v/tingescan)](https://pypi.org/project/tingescan/)
 [![Python](https://img.shields.io/pypi/pyversions/tingescan)](https://pypi.org/project/tingescan/)
+[![Downloads](https://img.shields.io/pepy/dt/tingescan?label=downloads&color=red)](https://pepy.tech/projects/tingescan)
 [![CI](https://github.com/Mellon-Inc/TINGE/actions/workflows/ci.yml/badge.svg)](https://github.com/Mellon-Inc/TINGE/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Mellon-Inc/TINGE)](https://github.com/Mellon-Inc/TINGE/blob/main/LICENSE)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mellon-Inc/TINGE/blob/main/examples/quickstart.ipynb)
+
+[日本語版はこちら](README_ja.md)
 
 **Time-series Inspection for Nascent and Gradual Excursions**: see where, since when, and how
 your sensor data left its usual state.
 
 One call. No labels. CPU only.
 
-![Heat map of six sensors over 300 records: the motor departs from usual first, then the gearbox, then the bearing](docs/images/quick_look.png)
+![Heat map of six sensors, drawn as time passes: the motor departs from usual first, then the gearbox, then the bearing](docs/images/quick_look.gif)
 
 - **Where, since when, and how.** One call ranks the sensors by when they changed, dates each change
   and names its kind: wilder, more peaks, pulsing at 40 Hz
@@ -24,6 +28,7 @@ One call. No labels. CPU only.
 ## Table of Contents
 
 - [Quick Start](#quick-start)
+- [Installation](#installation)
 - [Your Own Data](#your-own-data)
 - [How It Works](#how-it-works)
 - [The Angles](#the-angles)
@@ -32,6 +37,7 @@ One call. No labels. CPU only.
 - [API Reference](#api-reference)
 - [Limitations](#limitations)
 - [Status](#status)
+- [Citation](#citation)
 - [License](#license)
 
 ## Quick Start
@@ -40,7 +46,8 @@ One call. No labels. CPU only.
 pip install tingescan
 ```
 
-Python 3.11 or later. The package is `tingescan`; `tinge` on PyPI is another project.
+Or run it in the browser:
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mellon-Inc/TINGE/blob/main/examples/quickstart.ipynb)
 
 ```python
 import numpy as np
@@ -80,17 +87,33 @@ Figures: .plot(), .plot('motor')   All changes: .changes()
 Four figures take you from the whole machine to a single frequency:
 
 ```python
-scan.plot()  # every sensor over time: the figure at the top
+scan.plot()  # every sensor over time
 scan.plot("motor")  # one sensor from every angle
 scan.compare("motor", "rhythm")  # one angle, usual against now
 scan.replay("motor")  # is it rare? now against forgotten pieces of usual
 ```
+
+![Heat map of six sensors over 300 records: the motor changed first, 120 records ago, then the gearbox and the bearing](docs/images/quick_look.png)
 
 ![The motor from nine angles: spread, spikes, rhythm and relation left usual](docs/images/quick_look_motor.png)
 
 | `scan.compare("motor", "rhythm")` | `scan.replay("motor")` |
 |---|---|
 | ![The motor now pulses at 40 Hz, 23 times as strongly as usual](docs/images/quick_look_rhythm.png) | ![The motor's spread strayed up to 70x, forgotten pieces of usual up to 1.1x](docs/images/quick_look_replay.png) |
+
+## Installation
+
+```bash
+pip install tingescan
+```
+
+Python 3.11 or later. The package is `tingescan`; `tinge` on PyPI is another project. From source:
+
+```bash
+git clone https://github.com/Mellon-Inc/TINGE.git
+cd TINGE
+pip install .
+```
 
 ## Your Own Data
 
@@ -124,6 +147,8 @@ usual values, in units of how far it strayed while the machine was running norma
 distance = |v − median| / (spread × edge)
 ```
 
+![From the records of the motor to one angle, to the distance on nine angles, to the time at which it changed](docs/images/how_it_works.png)
+
 1. **Describe.** Every record is summarised from up to nine [angles](#the-angles). A running median
    over the latest records steadies each of them
 2. **Learn usual.** The first half of the usual records sets the median and the spread (scaled MAD) of
@@ -131,9 +156,9 @@ distance = |v − median| / (spread × edge)
    and at least two spreads (one for the spectrum). In process data the margin grows as less was learned
 3. **Measure.** Every later record gets a distance on every angle. `1x` is the edge of usual
 4. **Combine.** In vibration, a sensor's size is the mean of its two most changed angles on a log
-   scale, relative to normal variation. In process data, each sensor is predicted from all the others,
-   and its size is mainly what the prediction misses, so that a somewhat larger load, which moves all
-   sensors together, stays usual
+   scale, relative to normal variation (`level` and `relation` are shown and not counted). In process
+   data, each sensor is predicted from all the others, and its size is mainly what the prediction
+   misses, so that a somewhat larger load, which moves all sensors together, stays usual
 5. **Date.** A change begins where the size reaches 3x, beyond the edge of usual, and holds for 80% of the
    next `hold` records. Sensors are listed in the order in which they changed
 6. **Replay.** Pieces of usual are forgotten one at a time and measured as if they were new, which shows
@@ -180,6 +205,9 @@ when the compressor, which had switched every few minutes until 14:25, was pumpi
 stripes are gaps in the recording and standstills. Over the seven months of the recording, on which the
 settings were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
 [`examples/air_compressor.py`](examples/air_compressor.py) downloads the data and reproduces the figure.
+
+The same step by step:
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mellon-Inc/TINGE/blob/main/examples/air_compressor.ipynb)
 
 ## Evaluation
 
@@ -247,7 +275,22 @@ engines only.
 
 ## Status
 
-An early release. The API may still change before version 1.0.
+An early release. The API may still change before version 1.0. [CHANGELOG.md](CHANGELOG.md) lists what
+changed.
+
+## Citation
+
+If you use TINGE in your research, please cite:
+
+```bibtex
+@software{tinge2026,
+  title   = {{TINGE}: Time-series Inspection for Nascent and Gradual Excursions},
+  author  = {{Mellon Inc.}},
+  year    = {2026},
+  version = {0.1.0},
+  url     = {https://github.com/Mellon-Inc/TINGE}
+}
+```
 
 ## License
 

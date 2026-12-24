@@ -48,6 +48,7 @@ flair = ["flaircast>=0.6"]
 [project.urls]
 Repository = "https://github.com/Mellon-Inc/TINGE"
 Issues = "https://github.com/Mellon-Inc/TINGE/issues"
+Changelog = "https://github.com/Mellon-Inc/TINGE/blob/main/CHANGELOG.md"
 Evidence = "https://github.com/Mellon-Inc/TINGE/blob/main/docs/evidence.md"
 
 [dependency-groups]
