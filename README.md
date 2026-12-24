@@ -284,11 +284,10 @@ If you use TINGE in your research, please cite:
 
 ```bibtex
 @software{tinge2026,
-  title   = {{TINGE}: Time-series Inspection for Nascent and Gradual Excursions},
-  author  = {{Mellon Inc.}},
-  year    = {2026},
-  version = {0.1.0},
-  url     = {https://github.com/Mellon-Inc/TINGE}
+  title  = {{TINGE}: Time-series Inspection for Nascent and Gradual Excursions},
+  author = {{Mellon Inc.}},
+  year   = {2026},
+  url    = {https://github.com/Mellon-Inc/TINGE}
 }
 ```
 

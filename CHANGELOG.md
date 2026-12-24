@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-25)
 
-- Docs: two notebooks that open in Google Colab (a quick start, and the air compressor of a metro train), a
-  Japanese README, an animated first figure, a figure of the method and this changelog. The package is
-  the same as in 0.1.0.
+- **Fix**: in Jupyter, when a figure of TINGE was the first figure of a session, ordinary Matplotlib plots
+  did not appear afterwards
+- **Docs**: two notebooks that open in Google Colab (a quick start, and the air compressor of a metro
+  train), a Japanese README, an animated first figure, a figure of the method and this changelog
+
+Results are the same as in 0.1.0.
 
 ## 0.1.0 (2026-12-24)
 

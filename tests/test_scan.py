@@ -1,7 +1,10 @@
 import collections
 import dataclasses
 import io
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -1008,6 +1011,24 @@ def test_the_users_style_is_neither_used_nor_changed(scanned):
         before = dict(mpl.rcParams)
         assert not scanned.plot().get_tight_layout()
         assert dict(mpl.rcParams) == before
+
+
+def test_a_backend_that_loads_with_the_first_figure_stays_interactive(tmp_path):
+    # as the backend of notebooks: an ordinary plot after ours is shown only if this stays on
+    (tmp_path / "like_inline.py").write_text(
+        "import matplotlib\nfrom matplotlib.backends.backend_agg import *\n"
+        "matplotlib.interactive(True)\n"
+    )
+    code = (
+        "import matplotlib, numpy as np, tingescan as tg\n"
+        "X = np.random.default_rng(0).normal(size=(80, 64, 2))\n"
+        "tg.scan(X, usual=50).plot()\n"
+        "assert matplotlib.is_interactive()\n"
+    )
+    path = os.pathsep.join([str(tmp_path), *sys.path])
+    env = {**os.environ, "MPLBACKEND": "module://like_inline", "PYTHONPATH": path}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 def test_the_readme_example_prints_what_it_says(capsys):
