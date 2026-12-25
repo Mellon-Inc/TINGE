@@ -14,7 +14,7 @@ your sensor data left its usual state.
 
 One call. No labels. CPU only.
 
-![Heat map of six sensors, drawn as time passes: the motor departs from usual first, then the gearbox, then the bearing](docs/images/quick_look.gif)
+![The signals of six sensors, drawn as time passes: the motor turns from grey to red first, then the gearbox, then the bearing](docs/images/quick_look.gif)
 
 - **Where, since when, and how.** One call ranks the sensors by when they changed, dates each change
   and names its kind: wilder, more peaks, pulsing at 40 Hz
@@ -84,18 +84,20 @@ Changed, first to change first: motor, gearbox, bearing
 Figures: .plot(), .plot('motor')   All changes: .changes()
 ```
 
-Four figures take you from the whole machine to a single frequency:
+Four figures take you from the whole machine to a single frequency. A signal is grey while it is
+usual and takes on colour as it departs. The thin line is the first sign, the thick one the record from
+which the change counts:
 
 ```python
-scan.plot()  # every sensor over time
-scan.plot("motor")  # one sensor from every angle
+scan.plot()  # every signal, and where it changed
+scan.plot("motor")  # one signal, seen from every angle
 scan.compare("motor", "rhythm")  # one angle, usual against now
 scan.replay("motor")  # is it rare? now against forgotten pieces of usual
 ```
 
-![Heat map of six sensors over 300 records: the motor changed first, 120 records ago, then the gearbox and the bearing](docs/images/quick_look.png)
+![The signals of six sensors over 300 records: the first sign in the motor is at record 161, then come the gearbox and the bearing](docs/images/quick_look.png)
 
-![The motor from nine angles: spread, spikes, rhythm and relation left usual](docs/images/quick_look_motor.png)
+![The signal of the motor above nine angles: spread, spikes, rhythm and relation left usual](docs/images/quick_look_motor.png)
 
 | `scan.compare("motor", "rhythm")` | `scan.replay("motor")` |
 |---|---|
@@ -160,7 +162,8 @@ distance = |v − median| / (spread × edge)
    data, each sensor is predicted from all the others, and its size is mainly what the prediction
    misses, so that a somewhat larger load, which moves all sensors together, stays usual
 5. **Date.** A change begins where the size reaches 3x, beyond the edge of usual, and holds for 80% of the
-   next `hold` records. Sensors are listed in the order in which they changed
+   next `hold` records. Sensors are listed in the order in which they changed. The figures also mark the
+   first sign: where the first of these angles passed its edge, less the delay of the running median
 6. **Replay.** Pieces of usual are forgotten one at a time and measured as if they were new, which shows
    how far a healthy machine strays under the same test
 
@@ -198,11 +201,11 @@ scan = tg.scan(
 Four weeks of the air compressor of a metro train
 ([MetroPT-3](https://doi.org/10.24432/C5VW3R), CC BY 4.0), three of them learned as usual:
 
-![Seven sensors of an air compressor over four weeks: H1 changed three hours before the end](docs/images/air_compressor.png)
+![The signals of seven sensors of an air compressor over four weeks, and the last 14 hours close up: H1 stops switching](docs/images/air_compressor.png)
 
-An air leak was reported from 14:30 to 19:00 on the last day. TINGE dates the change of H1 to 15:57,
-when the compressor, which had switched every few minutes until 14:25, was pumping without a break. White
-stripes are gaps in the recording and standstills. Over the seven months of the recording, on which the
+An air leak was reported from 14:30 to 19:00 on the last day. The compressor, which had switched every few
+minutes, pumps without a break from 14:25. TINGE puts the first sign in H1 at 14:27, and counts it as a
+change from 15:57, when it had lasted. Blank stretches are gaps in the recording. Over the seven months of the recording, on which the
 settings were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
 [`examples/air_compressor.py`](examples/air_compressor.py) downloads the data and reproduces the figure.
 
@@ -252,7 +255,7 @@ machines. [docs/evidence.md](docs/evidence.md) has the protocol, all judgements 
 | `print(scan)`, `.to_frame()` | the table, as text or as a pandas DataFrame |
 | `.changed` | names of the changed sensors, first to change first |
 | `.changes()` | the latest lasting change of every sensor and angle |
-| `.plot()`, `.plot(sensor)` | heat map of all sensors, or of one sensor from every angle |
+| `.plot()`, `.plot(sensor)` | all signals, or one above its angles, with the beginning of every change |
 | `.compare(sensor, angle)` | usual against now |
 | `.replay(sensor, angle=None)` | now against forgotten pieces of usual |
 

@@ -38,8 +38,13 @@ are not recognised: leave such records out yourself.
 
 - The size in the table (`39x`) is the change next to the sensor's usual variation. A change begins when
   it stays at 3x or more beyond the edge of usual. Sizes go up to 64x.
-- The figure of one sensor gives each angle a scale of its own, on which a change begins at 1x, the edge
-  of usual. So its dates can differ from the table's.
+- `scan.plot()` draws the signals themselves, grey while they are usual. The thick line is `began`. The thin
+  line before it is the first sign: where the first of the angles that count passed its edge of usual, put
+  back by half of what the running median and the record look back over. Look at the signal there to see
+  what began. A change in the last sixth of the recording is drawn again close up.
+- In `scan.plot(sensor)`, each angle has a scale of its own, on which a change begins at 1x, the edge of
+  usual. So its dates can differ from the table's. In a table of slow signals, a blue line shows what the
+  other sensors predict, if the sensor has left it.
 - `began` is when the change that is there now began. If the sensor left usual and came back before that,
   the table says so: "2nd time". The figures mark every beginning.
 - "Not beyond the edge of usual" means that a change is large next to the typical variation, but the

@@ -4,8 +4,8 @@ The first records of a machine are learned as *usual*. Every later record of
 every sensor is compared with them from several angles (how much it varies, how
 peaky it is, which frequencies carry the energy, how it relates to the other
 sensors, ...). The result, a :class:`Scan`, is a table and four figures: every
-sensor over time, one sensor from every angle, usual against now, and now against
-pieces of usual that are forgotten and seen as new.
+signal and where it changed, one signal and every angle on it, usual against now, and
+now against pieces of usual that are forgotten and seen as new.
 
 No labels and no thresholds are needed. The rules that turn distances into
 "usual", "changed" and "since" live in :mod:`tingescan._rules`.
@@ -58,6 +58,7 @@ FEW_RETURNS = 20  # warn when slow sensors crossed their usual middle less often
 MAX_PAUSE = 3.0  # rows further apart than this many usual steps do not follow each other
 MIN_MOVES = 6  # samples in a record, for the angle moves
 REPLAYS = (10, 5, 3, 2)  # pieces of usual to forget one at a time; the most that are long enough
+PIECES = 8  # parts of a record whose lowest and highest samples are kept for the figures
 _ALONE = ("relation", "moves")  # angles that count on their own in a table of slow signals
 
 _OUT_OF_STEP = "no longer follows the others"
@@ -119,6 +120,16 @@ class _Samples(NamedTuple):
     """The samples that do not follow the one before them; None if moves were not looked at."""
 
 
+class _Signal(NamedTuple):
+    """The signals themselves, for the figures: the lowest and highest value in short stretches."""
+
+    low: NDArray[Any]
+    """``(n_stretches, n_sensors)``."""
+    high: NDArray[Any]
+    time: NDArray[Any] | None
+    """The time of every row of a long table; None when every record has equally many stretches."""
+
+
 @dataclass(eq=False, repr=False)
 class Scan:
     """What :func:`scan` found. Print it for a table; call :meth:`plot` for figures."""
@@ -170,6 +181,7 @@ class Scan:
     _constant: NDArray[np.bool_] = field(repr=False)  # the same, of fast signals too
     _runs: NDArray[np.intp] = field(repr=False)  # the first record of every run but the first
     _samples: _Samples | None = field(repr=False)  # of slow signals, to learn from fewer of them
+    _signal: _Signal = field(repr=False)
     n_earlier: int = 0
     """How many of the first :attr:`n_usual` records are from the ``earlier_runs``."""
 
@@ -429,6 +441,58 @@ class Scan:
             return delta / np.timedelta64(1, _UNITS[self.unit])
         return delta.astype(np.float64)
 
+    def _read_at(self, of_size: bool = False) -> NDArray[Any]:
+        """The middle of what the distances of every record, or the sizes, were read from, in time.
+
+        A running median looks back over ``smooth`` records, for sizes a second one over a quarter
+        of ``hold``, and a record of a long table over ``window`` rows. A change in the signal
+        takes half of that to show.
+        """
+        steadied = self._settings["smooth"] // 2 + of_size * (self.hold // 8)
+        back = np.arange(len(self.time)) - steadied
+        out = self.time[np.maximum(back, self.n_earlier)]
+        if self._settings["step"] is None:
+            return out
+        steps = np.diff(self.time[self.n_earlier :])
+        steps = steps[steps > np.zeros(1, steps.dtype)]
+        half = self._settings["window"] / (2 * self._settings["step"])
+        per = np.sort(steps)[len(steps) // 2] if len(steps) else np.zeros(1, steps.dtype)[0]
+        return np.asarray(out - (per * half).astype(steps.dtype))
+
+    def _first_sign(self, j: int) -> tuple[Any, str] | None:
+        """When the first angle left usual in the change that sensor ``j`` is in, and which.
+
+        That is before the change counts, which takes a size of 3x. The time is that in the
+        signal: see :meth:`_read_at`.
+        """
+        began = self._began[j]
+        if began is None:
+            return None
+        counted = np.broadcast_to(self._counted, self.distance.shape)[:, j]
+        first = []
+        for a in np.flatnonzero(counted[began : began + self.hold].mean(axis=0) >= 0.5):
+            before = [i for i in self._angle_beginnings(j, int(a)) if i <= began]
+            if before and (self.distance[before[-1] : began + 1, j, a] > 1.0).mean() >= 0.8:
+                first.append((before[-1], int(a)))
+        if not first:
+            return None
+        i, a = min(first)
+        start = self.time[max(self.n_usual, self.n_earlier)]
+        return min(max(self._read_at()[i], start), self.time[began]), self.angles[a]
+
+    def _at(self, t: Any) -> str:
+        """The time ``t`` in words, as it stands on the axis of a figure."""
+        if self.time.dtype.kind != "M":
+            one = {"records": "record", "rows": "row", "time units": "time"}.get(self.unit)
+            return f"at {one} {float(t):,.10g}" if one else f"at {float(t):,.6g} {self.unit}"
+        date = t.astype("M8[us]").item()
+        day = f"{date:%b} {date.day}"
+        if self.time[-1] - self.time[self.n_earlier] > np.timedelta64(300, "D"):
+            day += f", {date.year}"
+        if (self.time == self.time.astype("M8[D]")).all():
+            return day
+        return f"{day} {date:%H:%M:%S}" if self.unit == "seconds" else f"{day} {date:%H:%M}"
+
     def _before_last(self, i: int) -> float:
         return abs(float(self._elapsed()[i]))  # abs, or the last record would be -0.0 ago
 
@@ -587,7 +651,11 @@ class Scan:
     # ------------------------------------------------------------------ figures
 
     def plot(self, sensor: str | None = None, title: str | None = None) -> Figure:
-        """Every sensor over time, or one ``sensor`` from every angle.
+        """The signals of all sensors, or of one ``sensor`` and every angle on it.
+
+        A signal is grey while usual, and coloured by how unusual it is after that. The thin
+        line is the first sign of the change, the thick one where it begins to count, as in the
+        table. A change in the last sixth of the time is drawn again close up.
 
         Returns a matplotlib figure; ``.savefig("scan.png")`` writes it.
         """
@@ -706,6 +774,19 @@ class Scan:
         out[order] = miss
         runs = self._runs[self._runs < self.n_usual]
         return _running_median(out, self._settings["smooth"], runs)
+
+    def _expected(self, j: int) -> NDArray[np.float64] | None:
+        """What the other sensors predict of sensor ``j``, for every row of a long table."""
+        if self._related is None or self._samples is None or self._signal.time is None:
+            return None
+        if self._related.alone[j] >= _rules.UNPREDICTED or self._never_moved[j]:
+            return None
+        x, ends, _ = self._samples
+        window = self._settings["window"]
+        gap = relate(x, ends, window, self.n_usual, self.hold, gaps_of=j).gap
+        assert gap is not None
+        signal = self._signal.low[:, j]
+        return np.asarray(signal - gap[len(gap) - len(signal) :])
 
     def _check_angle(self, angle: str) -> None:
         if angle not in self.angles:
@@ -831,8 +912,9 @@ def scan(
     before = _earlier_tables(earlier_runs, X)
     frames, rows, table_names = _records(X, window, step, usual, before)
     kept: list[NDArray[np.floating]] = []
+    ranges: list[NDArray[np.floating]] = []
     if rows is None:
-        frames = _keep_slow(frames, kept)
+        frames = _keep_ranges(_keep_slow(frames, kept), ranges)
     values, freqs, n_samples = describe_all(frames, fs, own)
     n, n_sensors = values["level"].shape[:2]
     sensor_names = _series_names(table_names, n_sensors, names)
@@ -904,6 +986,13 @@ def scan(
             starts |= covered(still, n_samples, len(samples)) & ~in_use
             missed = missed_moves(samples, ends, n_samples, n_usual, hold, starts, related.blamed)
         slow = _Samples(samples, ends, starts)
+    if rows is None:
+        low, high = np.concatenate(ranges, axis=1)[:, running].reshape(2, -1, n_sensors)
+        signal = _Signal(low, high, None)
+    else:
+        # of the current run only; a copy unless it is one already
+        table = np.array(as_bundle(X)) if slow is None or common else slow.x[rows.first :]
+        signal = _Signal(table, table, all_times[rows.first :])
     return _measure(
         values,
         freqs,
@@ -920,6 +1009,7 @@ def scan(
         missed,
         runs,
         slow,
+        signal,
     )
 
 
@@ -934,6 +1024,22 @@ def _keep_slow(
     for chunk in frames:
         if chunk.ndim == 3 and chunk.shape[1] < SPECTRUM_SAMPLES:
             kept.append(chunk.reshape(-1, chunk.shape[2]))
+        yield chunk
+
+
+def _keep_ranges(
+    frames: Iterable[NDArray[np.floating]], ranges: list[NDArray[np.floating]]
+) -> Iterable[NDArray[np.floating]]:
+    """Pass the records on, and put the lowest and highest samples of their parts into ``ranges``.
+
+    That is all a figure can show of a signal with thousands of samples per pixel.
+    """
+    for chunk in frames:
+        if chunk.ndim == 3 and chunk.size:
+            n = chunk.shape[1]
+            first = np.arange(PIECES) * n // PIECES if n > PIECES else np.arange(PIECES) % n
+            parts = [f.reduceat(chunk, first, axis=1) for f in (np.minimum, np.maximum)]
+            ranges.append(np.stack(parts))
         yield chunk
 
 
@@ -991,6 +1097,7 @@ def _measure(
     missed: NDArray[np.float64] | None,
     runs: NDArray[np.intp],
     slow: _Samples | None,
+    signal: _Signal,
 ) -> Scan:
     n_earlier = int(runs[-1]) if len(runs) else 0
     F = {k: _running_median(v, smooth, runs) for k, v in values.items()}
@@ -1089,6 +1196,7 @@ def _measure(
         _constant=constant,
         _runs=runs,
         _samples=slow,
+        _signal=signal,
         n_earlier=n_earlier,
     )
 

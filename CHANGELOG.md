@@ -2,12 +2,16 @@
 
 ## 0.1.1 (2026-12-25)
 
+- **Figures**: `scan.plot()` and `scan.plot(sensor)` now draw the signals themselves. They are grey while
+  usual and coloured by how far they have departed, with the first sign and the beginning of every change
+  marked. A change near the end of the recording is drawn again close up, the axis shows the dates or
+  record numbers of your data, and in slow signals a line shows what the other sensors predict
 - **Fix**: in Jupyter, when a figure of TINGE was the first figure of a session, ordinary Matplotlib plots
   did not appear afterwards
 - **Docs**: two notebooks that open in Google Colab (a quick start, and the air compressor of a metro
   train), a Japanese README, an animated first figure, a figure of the method and this changelog
 
-Results are the same as in 0.1.0.
+The table, the dates and the sizes are the same as in 0.1.0.
 
 ## 0.1.0 (2026-12-24)
 

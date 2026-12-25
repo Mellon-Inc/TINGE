@@ -125,7 +125,7 @@ def test_a_sensor_that_never_moved_predicts_nothing_and_is_told_apart_when_it_mo
     assert [c.sensor for c in s.sensors()][:2] == ["b", "setting"]
     assert re.search(r"setting +- +3,975 rows ago +never moved while usual, not judged", repr(s))
     notes = " ".join(t.get_text() for t in s.plot().axes[0].texts)
-    assert "first moved 3,975 rows ago, not judged" in notes
+    assert "first moved at row 8,024,\nnot judged" in notes
     s = tg.scan(x[:9000], usual=6000, window=100)
     assert "Everything else looks usual now." in repr(s)
     assert s.plot().texts[0].get_text().startswith("x0")
@@ -151,7 +151,7 @@ def test_other_angles_of_a_sensor_that_others_predict_count_only_far_out():
     assert s._counted[-4:, 2, a].tolist() == [False, False, False, True]
 
 
-def test_the_figure_of_a_sensor_names_the_angle_that_changed_first():
+def test_the_figure_of_a_sensor_names_the_angle_of_the_first_sign():
     n = 24000
     loads = np.stack([np.sin(np.arange(n) / 97.0), np.sin(np.arange(n) / 31.0)], axis=1)
     loads[16000:, 0] += 6.0
@@ -159,7 +159,9 @@ def test_the_figure_of_a_sensor_names_the_angle_that_changed_first():
     x = loads @ r.normal(size=(2, 6)) + 0.1 * r.normal(size=(n, 6))
     x[20000:, 2] += 1.0
     s = tg.scan(x, usual=12000, window=100)
-    assert _title(s.plot("x2")).startswith("x2: level changed first")
+    fig = s.plot("x2")
+    assert _title(fig).startswith("x2 changed at row 16,")
+    assert "in relation. " in fig.texts[1].get_text()
 
 
 def test_every_angle_of_a_sensor_that_nothing_predicts_counts():

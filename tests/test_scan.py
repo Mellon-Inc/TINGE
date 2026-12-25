@@ -84,7 +84,7 @@ def test_a_change_stays_listed_until_it_has_been_usual_for_long():
     assert ended.began is not None and ended.size < 2
     assert (ended.angle, ended.how) == ("spread", "wilder")  # told as it was, not as it is
     assert "x1      usual" in s.table()
-    assert "usual now, began" in " ".join(t.get_text() for t in s.plot().axes[0].texts)
+    assert "\nusual now, spread: wilder" in " ".join(_notes(s.plot().axes[0]))
 
 
 def test_a_change_that_is_over_does_not_come_back():
@@ -779,7 +779,7 @@ def test_titles_answer_the_question(scanned):
 
     before = plt.get_fignums()
     assert _title(scanned.plot()).startswith("motor changed first, ")
-    assert _title(scanned.plot("motor")).startswith("motor: ")
+    assert _title(scanned.plot("motor")).startswith("motor changed at record 1")
     calm = tg.scan(_records(n=100, samples=64), usual=100)
     assert _title(calm.plot("x2")) == "x2 looks usual"
     assert _title(scanned.compare("motor", "spread")) == "motor: spread, wilder"
@@ -903,7 +903,7 @@ def _marks(ax):
 
 def _scale(fig, ax):
     """The values below the colour scale, once every one of them stands below its colour."""
-    scale, mesh = fig.axes[-1], ax.collections[0]
+    scale, mesh = fig.axes[-1], ax.collections[-1]
     names = [t.get_text() for t in scale.get_xticklabels()]
     for x, name in zip(scale.get_xticks()[1:], names[1:], strict=True):
         assert float(mesh.norm(float(name.rstrip("x+")))) == pytest.approx(x)
@@ -913,12 +913,15 @@ def _scale(fig, ax):
 
 def test_the_colours_get_steadily_darker():
     s = tg.scan(_faulty(), usual=100)
-    mesh = s.plot().axes[0].collections[0]
+    signal, mesh = s.plot().axes[0].collections[0], s.plot("x0").axes[1].collections[0]
     values = np.geomspace(1, 64, 200)
-    light = mesh.cmap(mesh.norm(values))[:, :3] @ [0.2126, 0.7152, 0.0722]
-    assert (np.diff(light) < 0).all() and light[0] > 0.9 and light[-1] < 0.2
+    for drawn, most in ((signal, 0.6), (mesh, 0.8)):  # a line on white must not be too light
+        light = drawn.cmap(drawn.norm(values))[:, :3] @ [0.2126, 0.7152, 0.0722]
+        assert light[-1] < 0.2 and light[0] > most
+        assert np.diff(light[40:]).max() <= 0 and np.ptp(light[:40]) < 0.4
+    grey = signal.cmap(signal.norm(1.0))[:3]
+    assert np.ptp(grey) < 0.01
     # what is nothing out of the ordinary, down to a distance of 0, is as light as it gets
-    mesh = s.plot("x0").axes[1].collections[0]
     np.testing.assert_array_equal(mesh.cmap(mesh.norm(0.0)), mesh.cmap(0.0))
     assert not np.ma.is_masked(mesh.norm(np.ma.masked_invalid([0.0, 1.0])))
 
@@ -934,22 +937,24 @@ def test_the_overview_shows_what_the_scan_found():
     X[150:260, :, 1] *= 3.0
     X[300:, :, 2] *= 3.0
     s = tg.scan(X, usual=100, names=["pump", "motor", "fan"])
-    ago = {name: 399 - i[0] for name, i in zip(s.names, s._beginnings, strict=True) if i}
+    began = {name: i[0] for name, i in zip(s.names, s._beginnings, strict=True) if i}
     fig = s.plot()
     ax = fig.axes[0]
-    np.testing.assert_array_equal(_colours(ax, 3), s.size.T)
     assert [t.get_text() for t in ax.get_yticklabels()] == ["pump", "motor", "fan"]
-    assert _marks(ax) == {1: -ago["motor"], 2: -ago["fan"]}
+    assert _marks(ax) == {1: began["motor"], 2: began["fan"]}
     assert _notes(ax) == [
         "usual",
         "usual again, after 1 change",
-        f"{s.size[-1, 2]:.0f}x now, began {ago['fan']:.0f} records ago\nspread: wilder",
+        f"first sign at record 299,\nbegan at record {began['fan']}\n"
+        f"{s.size[-1, 2]:.0f}x now, spread: wilder",
     ]
     dashed = [q for q in ax.lines if q.get_linestyle() == "--"]
-    assert [q.get_xdata()[0] for q in dashed] == [100 - 399]
-    assert [t.get_text() for t in fig.legends[0].get_texts()] == ["change begins"]
+    assert [q.get_xdata()[0] for q in dashed] == [100]
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == ["first sign", "change begins"]
     assert _scale(fig, ax) == ["usual", "2x", "3x", "5x", "10x", "20x", "50x"]
-    assert _title(fig) == f"fan changed first, {ago['fan']:.0f} records ago"
+    assert _title(fig) == (
+        f"fan changed first, at record {began['fan']} ({399 - began['fan']} records ago)"
+    )
 
     fig = s.plot("motor")
     ax = fig.axes[1]
@@ -957,13 +962,88 @@ def test_the_overview_shows_what_the_scan_found():
     assert _scale(fig, ax) == ["usual", "1x", "2x", "3x", "5x", "10x", "20x", "50x+"]
     spread = s.angles.index("spread")
     began = {c.angle: c.ago for c in s.changes() if c.sensor == "motor"}
-    assert _marks(ax) == {s.angles.index(k): -v for k, v in began.items()}
+    assert _marks(ax) == {s.angles.index(k): 399 - v for k, v in began.items()}
     assert _notes(ax)[spread] == f"{began['spread']:.0f} records ago, wilder; back now"
     assert "came back" in fig.texts[1].get_text()
-    curve = np.exp(
-        trailing_median(np.log(X[..., 1].std(axis=1)), 8)
-    )  # smooth: a twelfth of the usual records
-    np.testing.assert_allclose(fig.axes[0].lines[0].get_ydata(), curve, rtol=1e-9)
+
+
+def _drawn(ax, row=0):
+    """The points of the signal in ``row`` and the value behind the colour that ends at each."""
+    signal = [c for c in ax.collections if c.get_gid() == "signal"][row]
+    points = np.array([q[1] if len(q) == 2 else (np.nan, np.nan) for q in signal.get_segments()])
+    return points[:, 0], points[:, 1], np.asarray(signal.get_array())
+
+
+def test_the_signal_is_drawn_and_coloured_where_it_changed():
+    X = _records(n=400)
+    X[150:220, :, 1] *= 3.0
+    X[300:, :, 1] *= 3.0
+    s = tg.scan(X, usual=100)
+    t, y, colour = _drawn(s.plot("x1").axes[0])
+    inside = (t > 0) & (t < 399)
+    peak = [np.abs(y[(t > i) & (t < i + 9)]).max() for i in range(0, 390, 10)]
+    true = [np.abs(X[i : i + 9, :, 1]).max() for i in range(0, 390, 10)]
+    np.testing.assert_allclose(peak, true, rtol=0.35)
+    assert inside.sum() > 1000 and y[inside].max() == X[:, :, 1].max()
+    changed = ((t > 152) & (t < 218)) | (t > 302)
+    usual = (t < 147) | ((t > 225) & (t < 297))
+    assert colour[changed].min() > 5 and np.quantile(colour[usual], 0.95) < 2
+    t, y, colour = _drawn(s.plot().axes[0], row=1)
+    assert colour[(t > 301) & (t < 390)].min() >= 2 and (colour[t < 148] == 1).all()
+    assert (colour[(t > 230) & (t < 298)] == 1).all() and 1 < y.min() < y.max() < 2
+    assert (_drawn(s.plot().axes[0], row=0)[2] == 1).all()
+
+
+@pytest.mark.parametrize("step", [25, 50])
+def test_the_first_sign_is_where_the_signal_changed(step):
+    s = tg.scan(_faulty(), usual=100)
+    assert s._first_sign(0) is None or s.changed != []
+    r = np.random.default_rng(0)
+    load = np.sin(np.arange(9000) / 31.0)[:, None]
+    x = load * [1.0, -2.0, 0.5, 1.5] + 0.1 * r.normal(size=(9000, 4))
+    x[7000:, 2] += 0.5
+    time = np.datetime64("2026-03-01T00:00") + np.arange(9000)
+    s = tg.scan(x, usual=5000, window=50, step=step, time=time)
+    assert s.changed == ["x2"]
+    sign, angle = s._first_sign(2)
+    late = (sign - time[7000]) / np.timedelta64(1, "m")
+    assert angle == "relation" and abs(late) <= 50 < s.time[s._began[2]].astype(int)
+    assert sign < s.time[s._began[2]]
+    X = _records(n=300)
+    X[200:, :, 1] *= 2.0
+    s = tg.scan(X, usual=100)
+    assert abs(s._first_sign(1)[0] - 200) <= 3 < s._began[1] - 200 and s._first_sign(0) is None
+
+
+def test_a_change_near_the_end_is_drawn_again_close_up():
+    X = _records(n=400)
+    X[370:, :, 1] *= 3.0
+    s = tg.scan(X, usual=100)
+    for fig in (s.plot(), s.plot("x1")):
+        whole, close = fig.axes[:2]
+        assert whole.get_xlim() == (0, 400)
+        left, right = close.get_xlim()
+        assert 280 < left < 330 and right == 400
+        assert "close up: the last" in " ".join(_notes(close))
+    assert len(tg.scan(X[:, :, :1], usual=100).plot().axes) == 2  # one view, and the scale
+
+
+def test_what_the_others_predict_is_drawn_where_a_sensor_left_them():
+    r = np.random.default_rng(0)
+    load = np.sin(np.arange(9000) / 31.0)[:, None]
+    alike = [1.0, 1.1, 0.9, 1.05, 0.95, 1.0]  # with common, what they share is put back
+    x = 1e4 + load * alike + 0.05 * r.normal(size=(9000, 6))
+    x[7000:, 2] += 0.5
+    for kw in ({}, {"common": True}):
+        s = tg.scan(x, usual=5000, window=50, **kw)
+        gap = x[:, 2] - s._expected(2)
+        assert abs(gap[:7000].mean()) < 0.1 and np.median(gap[7000:]) == pytest.approx(0.5, abs=0.2)
+    names = [t.get_text() for t in s.plot("x2").legends[0].get_texts()]
+    assert "what the others predict" in names
+    assert "what the others predict" not in [
+        t.get_text() for t in s.plot("x0").legends[0].get_texts()
+    ]
+    assert tg.scan(_records(), usual=100)._expected(0) is None  # fast signals
 
 
 def test_compare_draws_usual_and_now(scanned):
@@ -1060,11 +1140,14 @@ def test_a_long_pause_is_left_blank():
     time = np.arange(240.0)
     time[160:] += 500
     s = tg.scan(_faulty(), usual=100, time=time, unit="hours")
-    mesh = s.plot().axes[0].collections[0]
-    cells = np.ma.asarray(mesh.get_array()).reshape(3, -1)
+    fig = s.plot("x0")
+    mesh = fig.axes[1].collections[0]
+    cells = np.ma.asarray(mesh.get_array()).reshape(len(s.angles), -1)
     assert cells.shape[1] == 241
-    assert np.ma.getmaskarray(cells).sum() == 3
-    assert mesh.get_coordinates()[0, 160, 0] == pytest.approx(time[159] + 1 - time[-1])
+    assert np.ma.getmaskarray(cells).sum() == len(s.angles)
+    assert mesh.get_coordinates()[0, 160, 0] == time[159] + 1
+    t, y, _ = _drawn(fig.axes[0])
+    assert not np.isfinite(y[(t > 160) & (t < 660)]).any() and np.isfinite(y[t > 661]).all()
 
 
 def test_dates_that_repeat_and_a_scan_of_usual_records_only():
@@ -1382,13 +1465,12 @@ def test_figures_show_the_current_run_only():
         s = tg.scan(x, usual=usual, earlier_runs=earlier, **SLOW)
         fig = s.plot()
         left, right = fig.axes[0].get_xlim()
-        assert -1500 < left < right < 50
+        assert 0 <= left < right < 1550
         assert words in " ".join(t.get_text() for t in fig.texts)
         dashed = [q for q in fig.axes[0].lines if q.get_linestyle() == "--"]
         assert len(dashed) == (usual > 0)
         top = s.plot("x2").axes[0]
-        assert min(top.lines[0].get_xdata()) > -1500
-        assert "earlier runs" in top.texts[0].get_text() or usual
+        assert np.nanmin(_drawn(top)[0]) >= 0
         s.compare("x2", "level")
     assert "(learned as usual: 298 of earlier runs)" in repr(s)
 
@@ -1502,7 +1584,7 @@ def test_the_interval_of_a_figure_is_that_of_the_current_run():
     runs = [pd.DataFrame(_batch(k), np.arange(1500.0) * 0.01) for k in (100, 101)]
     x = pd.DataFrame(_batch(0)[:600], np.arange(600.0) * 60)
     s = tg.scan(x, usual=0.3, earlier_runs=runs, **SLOW)
-    colours = s.plot().axes[0].collections[0].get_array()
+    colours = s.plot("0").axes[1].collections[0].get_array()
     assert not np.ma.getmaskarray(colours).any()  # a pause would be blank
 
 

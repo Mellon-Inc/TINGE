@@ -12,14 +12,17 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import font_manager
 from matplotlib.axes import Axes
+from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
+from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
 from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 from matplotlib.patheffects import withStroke
-from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import FuncFormatter, MaxNLocator
 from numpy.typing import NDArray
 
-from tingescan._rules import BEGIN_TIMES, MAX_DOUBLINGS, USUAL_SIZE
-from tingescan.scan import _duration, _nth, _times
+from tingescan._rules import MAX_DOUBLINGS, USUAL_SIZE
+from tingescan.scan import _after_a_pause, _duration, _nth, _times
 
 if TYPE_CHECKING:
     from tingescan.experimental import TimeLeft
@@ -31,11 +34,24 @@ RED, BLUE, PALE = "#e2484f", "#257de0", "#9a9a9a"
 HEAT = LinearSegmentedColormap.from_list(
     "tinge", ["#f3f4f5", "#fde3cf", "#fcbf93", "#f78a63", "#e2484f", "#a81f5c", "#4d1150"], 512
 )
+# the same for a line on white: grey while usual, then as above
+LINE = LinearSegmentedColormap.from_list(
+    "tinge_line", ["#a6a6a6", "#eda37c", "#f47d5a", "#e2484f", "#a81f5c", "#4d1150"], 512
+)
+TINT = "#fdeee4"  # behind a signal since its change began
 # the first and the last value of a colour scale, and the values written below it
 SIZES = (1.0, 2.0**MAX_DOUBLINGS), (2, 3, 5, 10, 20, 50)
 DISTANCES = (0.5, 50.0), (1, 2, 3, 5, 10, 20, 50)
+PREDICTED = "what the others predict"
+MARKS: dict[str, dict[str, Any]] = {  # the lines of the figures, by their names in the legend
+    "first sign": {"color": INK, "lw": 1.0},
+    "change begins": {"color": INK, "lw": 2.4},
+    "first move": {"color": PALE, "lw": 2.4},
+    PREDICTED: {"color": BLUE, "lw": 1.0},
+}
 WIDTH = 11.0  # inches
 MAX_ROWS = 40  # sensors in one overview
+CLOSE = 1 / 6  # a change that takes less of the time axis than this is shown again close up
 GAP = 3.0  # a pause longer than this many usual intervals is left blank
 FONTS = ("Inter", "Helvetica Neue", "Arial", "Liberation Sans", "DejaVu Sans")
 # sensor names may be in Japanese, Chinese or Korean, which the fonts above lack
@@ -160,12 +176,127 @@ def _head(fig: Figure, name: str, rest: str, sub: str, x: float, strong: str) ->
     fig.text(x, 1 - 0.72 / h, sub, fontsize=_fit(fig, sub, 10.5, room), color=SUB)
 
 
-def _edges(s: Scan) -> tuple[NDArray[np.float64], float]:
-    """Left edge of every record on the time axis, and the usual interval between records."""
-    x = s._elapsed()
+def _axis(s: Scan) -> tuple[NDArray[np.float64], float]:
+    """Time of every record as Matplotlib counts it, and the usual interval between records."""
+    x = _numbers(s.time)
     steps = np.diff(x[s.n_earlier :])
     steps = steps[steps > 0]
     return x, float(np.median(steps)) if steps.size else 1.0
+
+
+def _numbers(time: NDArray[Any]) -> NDArray[np.float64]:
+    return np.asarray(date2num(time) if time.dtype.kind == "M" else time, dtype=np.float64)
+
+
+def _views(
+    s: Scan, x: NDArray[np.float64], per: float, began: float | None
+) -> list[tuple[float, float]]:
+    """The time to show: all of it, and what is around the beginning if that would be a sliver."""
+    start, end = float(x[s.n_earlier]), float(x[-1] + per)
+    if began is None or end - began > CLOSE * (end - start):
+        return [(start, end)]
+    near = end - max(3 * (end - began), 24 * per)
+    return [(start, end), (near, end)] if near > (start + end) / 2 else [(start, end)]
+
+
+def _time_axis(ax: Axes, s: Scan, view: tuple[float, float], n_views: int) -> None:
+    ax.set_xlim(*view)
+    if s.time.dtype.kind == "M":
+        ax.xaxis_date()
+        locator = AutoDateLocator(minticks=3, maxticks=9 if n_views == 1 else 5)
+        ax.xaxis.set_major_locator(locator)
+        ax.xaxis.set_major_formatter(ConciseDateFormatter(locator))
+    else:
+        ax.xaxis.set_major_locator(MaxNLocator(8 if n_views == 1 else 4))
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.10g}"))
+        ax.set_xlabel(
+            {"records": "record", "rows": "row", "time units": "time"}.get(s.unit, s.unit)
+        )
+
+
+def _strokes(
+    s: Scan,
+    j: int,
+    x: NDArray[np.float64],
+    per: float,
+    view: tuple[float, float],
+    n: int,
+    read_at: NDArray[Any],
+    other: NDArray[np.float64] | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.intp]]:
+    """The signal of sensor ``j`` in ``view``: a line that shows the extremes of ``n`` stretches.
+
+    ``read_at`` is when every record looked at the signal. ``other`` is drawn in its place: one
+    value for every row of a long table. Gives the time and value of its points, NaN where the
+    line is broken, and the record that tells most about each, -1 for none.
+    """
+    low, high, time = s._signal
+    if time is None:
+        until = np.minimum(np.append(x[1:], x[-1] + per) - x, per)
+        pieces = len(low) // len(x)
+        t = (x[:, None] + until[:, None] * (np.arange(pieces) + 0.5) / pieces).ravel()
+        broken = np.append(False, np.diff(t) > GAP * per)
+    else:
+        t, broken = _numbers(time), _after_a_pause(time)
+    read = _numbers(read_at)
+    record = np.searchsorted(read[s.n_earlier :], t, side="right") - 1 + s.n_earlier
+    behind = float(np.median(x - read)) + (GAP + 1) * per  # the last record tells about the end
+    record[(record < s.n_usual) | (t - read[record] > behind)] = -1
+    width = (view[1] - view[0]) / n
+    # one more on either side, so that the line runs to the edges
+    inside = slice(*(np.searchsorted(t, [view[0], view[1]]) + [-1, 1]).clip(0, len(t)))
+    t, record, broken = t[inside], record[inside], broken[inside]
+    lo, hi = (low[:, j], high[:, j]) if other is None else (other, other)
+    lo, hi = lo[inside].astype(np.float64), hi[inside].astype(np.float64)
+    if not len(t):
+        return t, t, record
+    place = np.floor((t - view[0]) / width)
+    first = np.flatnonzero(np.append(True, (np.diff(place) > 0) | broken[1:]))
+    lo, hi = np.minimum.reduceat(lo, first), np.maximum.reduceat(hi, first)
+    # down one stretch and up the next, so that nothing but the signal is drawn
+    odd = np.arange(len(first)) % 2 == 1
+    y = np.stack([np.where(odd, hi, lo), np.where(odd, lo, hi)], axis=1)
+    at = np.flatnonzero(broken[first])
+    y = np.insert(y, at, np.nan, axis=0).ravel()
+    t = np.insert(t[first], at, t[first][at]).repeat(2)
+    return t, y, np.insert(record[first], at, -1).repeat(2)
+
+
+def _draw_signal(
+    ax: Axes,
+    points: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.intp]],
+    size: NDArray[np.float64],
+    ends: tuple[float, float],
+    lw: float,
+    zorder: float = 2.0,
+) -> None:
+    """Draw a signal: grey while it is learned or ``size`` (one per record) is 1, then coloured."""
+    t, y, record = points
+    value = np.where(record >= 0, size[record], 1.0)[1:]
+    line = np.stack([t, y], axis=1)
+    ax.add_collection(
+        LineCollection(
+            np.stack([line[:-1], line[1:]], axis=1),
+            array=value,
+            cmap=LINE,
+            norm=LogNorm(1.0, ends[1], clip=True),
+            linewidths=lw,
+            capstyle="round",
+            rasterized=True,
+            gid="signal",
+            zorder=zorder,
+        ),
+        autolim=False,
+    )
+
+
+def _reach(s: Scan, j: int) -> tuple[float, float]:
+    """The lowest and the highest value to draw: all but wild outliers, which are cut off."""
+    low, high = s._signal.low[:, j], s._signal.high[:, j]
+    a, b = float(np.quantile(low, 0.002)), float(np.quantile(high, 0.998))
+    room = 0.5 * (b - a)
+    a, b = max(float(low.min()), a - room), min(float(high.max()), b + room)
+    return (a, b) if b > a else (a - 0.5, b + 0.5)
 
 
 def _cells(
@@ -200,24 +331,25 @@ def _legend(
     fig: Figure,
     scale: tuple[tuple[float, float], tuple[float, ...]],
     x: float,
-    first_moves: bool = False,
+    cmap: LinearSegmentedColormap = HEAT,
+    lines: Sequence[str] = (),
 ) -> None:
     """The colour scale, and what the upright lines mean."""
     ends, ticks = scale
     norm, h, width = LogNorm(*ends), fig.get_figheight(), 0.3
     ax = fig.add_axes((x, 0.36 / h, width, 0.13 / h))
-    ax.imshow(np.linspace(0, 1, 512)[None], cmap=HEAT, aspect="auto", extent=(0, 1, 0, 1))
-    names = [f"{v}x" if v < ends[1] else f"{v}x+" for v in ticks]
-    ax.set_xticks([0, *(float(norm(v)) for v in ticks)], ["usual", *names], fontsize=9)
+    ax.imshow(np.linspace(0, 1, 512)[None], cmap=cmap, aspect="auto", extent=(0, 1, 0, 1))
+    values = [f"{v}x" if v < ends[1] else f"{v}x+" for v in ticks]
+    ax.set_xticks([0, *(float(norm(v)) for v in ticks)], ["usual", *values], fontsize=9)
     ax.get_xticklabels()[0].set_horizontalalignment("left")
     ax.set_yticks([])
-    lines = {"change begins": INK, **({"first move": PALE} if first_moves else {})}
+    names = [k for k in MARKS if k == "change begins" or k in lines]
     fig.legend(
-        [plt.Line2D([], [], color=c, lw=2.4) for c in lines.values()],
-        list(lines),
+        [plt.Line2D([], [], **MARKS[k]) for k in names],
+        names,
         loc="center left",
         bbox_to_anchor=(x + width + 0.02, 0.425 / h),
-        ncol=2,
+        ncol=3,
         frameon=False,
         fontsize=9.5,
         labelcolor=SUB,
@@ -227,10 +359,10 @@ def _legend(
     )
 
 
-def _begin(ax: Axes, x: float, row: int, color: str = INK) -> None:
-    edge = [withStroke(linewidth=4.4, foreground="white")]
-    gid = "change begins" if color == INK else "first move"  # the name of the line in an SVG
-    ax.plot([x, x], [row + 0.05, row + 0.95], color=color, lw=2.4, path_effects=edge, gid=gid)
+def _mark(ax: Axes, x: float, row: int, kind: str = "change begins") -> None:
+    look = MARKS[kind]  # the name is also that of the line in an SVG
+    edge = [withStroke(linewidth=look["lw"] + 2, foreground="white")]
+    ax.plot([x, x], [row + 0.05, row + 0.95], path_effects=edge, gid=kind, **look)
 
 
 def _row_names(fig: Figure, names: Sequence[str], strong: str) -> tuple[list[str], float]:
@@ -264,123 +396,218 @@ def _note(ax: Axes, row: int, n_rows: int, text: str, on: bool, cut: bool) -> No
 # ---------------------------------------------------------------------- figures
 
 
+def _columns(
+    s: Scan, views: Sequence[tuple[float, float]], height: float, rows: Sequence[float]
+) -> tuple[Figure, NDArray[Any]]:
+    """Axes for every view of the time axis, side by side; ``rows`` are their relative heights."""
+    fig, axes = plt.subplots(
+        len(rows), len(views), figsize=(WIDTH, height), height_ratios=rows, squeeze=False
+    )
+    for col, view in enumerate(views):
+        for ax in axes[:, col]:
+            _time_axis(ax, s, view, len(views))
+        for ax in axes[:-1, col]:
+            ax.tick_params(labelbottom=False)
+            ax.set_xlabel("")
+            ax.xaxis.get_offset_text().set_visible(False)
+    if len(views) > 1:
+        span = _duration(_length(s, views[1]), s.unit)
+        for ax, text in zip(
+            axes[0], ("the whole recording", f"close up: the last {span}"), strict=True
+        ):
+            ax.text(0, 1.0, text, transform=ax.transAxes, va="bottom", fontsize=9.5, color=SUB)
+    return fig, axes
+
+
+def _length(s: Scan, view: tuple[float, float]) -> float:
+    """How long ``view`` is, in the unit of the scan."""
+    share = (view[1] - view[0]) / {"hours": 1 / 24, "minutes": 1 / 1440, "seconds": 1 / 86400}.get(
+        s.unit if s.time.dtype.kind == "M" else "", 1.0
+    )
+    return float(share)
+
+
 def overview(s: Scan, title: str | None = None) -> Figure:
-    """Which sensors changed, and when?"""
+    """Which sensors changed, and from where on in their signals?"""
     now, hits = s.size[-1], s._listed
     show = list(range(len(s.names)))
     if len(show) > MAX_ROWS:
         show = sorted(s._order[:MAX_ROWS])
+    # what is within the edge of usual stays grey, however large it is for another sensor
+    seen = np.cumsum(np.insert(s._outside, 0, 0, axis=0), axis=0)
+    back = np.maximum(np.arange(len(s.size)) + 1 - max(1, s.hold // 4), 0)
+    recently = seen[1:] > seen[back]  # a size is steadied over a quarter of hold
+    size = np.where(recently & (s.size >= USUAL_SIZE), s.size, 1.0)
     with _style(*s.names, *s.angles, s.unit, title) as strong:
-        h = 2.35 + 0.55 * len(show)
-        fig, ax = plt.subplots(figsize=(WIDTH, h))
-        names, left = _row_names(fig, [s.names[j] for j in show], strong)
-        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.05 / h, bottom=1.2 / h)
-        x, per = _edges(s)
+        tall = 0.72 if len(show) <= 12 else 0.62
+        h = 2.35 + tall * len(show)
+        x, per = _axis(s)
         e = s.n_earlier  # earlier runs were learned, but this figure is about the current one
-        _cells(ax, s.size[e:, show].T, x[e:], per, SIZES[0])
-        _usual_line(ax, s, x)
-        ax.set_yticks(np.arange(len(show)) + 0.5, names, fontsize=11)
-        ax.set_xlabel(f"{s.unit} before the last record")
-        for row, (j, label) in enumerate(zip(show, ax.get_yticklabels(), strict=True)):
+        read_at = s._read_at(of_size=True)
+        signs = {j: sign[0] for j in hits if (sign := s._first_sign(j))}
+        since = {j: x[i] for j in hits if (i := s._began[j]) is not None}
+        since |= {j: float(_numbers(np.asarray(t))) for j, t in signs.items()}
+        for j, start in since.items():  # nothing of a change before its first sign
+            i = int(np.searchsorted(_numbers(read_at)[e:], start)) + e
+            grey = np.flatnonzero(size[:i, j] == 1.0)
+            size[grey[-1] if len(grey) else 0 : i, j] = 1.0
+        views = _views(s, x, per, min(since.values(), default=None))
+        fig, (axes,) = _columns(s, views, h, [1.0])
+        names, left = _row_names(fig, [s.names[j] for j in show], strong)
+        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.1 / h, bottom=1.2 / h, wspace=0.05)
+        for ax, view in zip(axes, views, strict=True):
+            n = int(ax.get_position().width * WIDTH * 170 / 1.5)
+            ax.set_ylim(len(show), 0)
+            ax.set_yticks([])
+            for y in range(1, len(show)):
+                ax.axhline(y, color=GRID, lw=0.7)
+            _usual_line(ax, s, x)
+            for row, j in enumerate(show):
+                if j in since:
+                    where = (since[j], row), view[1] - since[j], 1
+                    ax.add_patch(Rectangle(*where, color=TINT, lw=0, zorder=0))
+                t, y, record = _strokes(s, j, x, per, view, n, read_at)
+                low, high = _reach(s, j)
+                y = row + 0.9 - 0.8 * (y.clip(low, high) - low) / (high - low)
+                _draw_signal(ax, (t, y, record), size[:, j], SIZES[0], 1.0)
+                if j in signs:
+                    _mark(ax, since[j], row, "first sign")
+                for i in s._beginnings[j]:
+                    if x[i] >= view[0]:
+                        _mark(ax, x[i], row)
+                if (at := s._first_moves.get(j)) is not None and x[at] >= view[0]:
+                    _mark(ax, x[at], row, "first move")
+        axes[0].set_yticks(np.arange(len(show)) + 0.5, names, fontsize=11)
+        for row, (j, label) in enumerate(zip(show, axes[0].get_yticklabels(), strict=True)):
             began, on = s._began[j], j in hits
-            for i in s._beginnings[j]:
-                _begin(ax, x[i], row)
             label.set_color(INK if on else SUB)
             label.set_fontweight(strong if on else "normal")
-            size, calm = _times(now[j]), bool(now[j] < USUAL_SIZE)
+            times, calm = _times(now[j]), bool(now[j] < USUAL_SIZE)
             if on:
-                note = "usual now" if calm else f"{size} now"
-                note += "" if began is None else f", began {s._ago(began)}"
-                times = s._earlier(j) + 1
-                note += f" ({_nth(times)})" if times > 1 else ""
-                note += "\n{}: {}".format(*s._what(j))
+                note = "usual now" if calm else f"{times} now"
+                note += ", {}: {}".format(*s._what(j))
+                if began is not None:
+                    nth = s._earlier(j) + 1
+                    again = f" ({_nth(nth)})" if nth > 1 else ""
+                    when = f"began {s._at(s.time[began])}{again}"
+                    if j in signs:
+                        when = f"first sign {s._at(signs[j])},\n{when}"
+                    note = f"{when}\n{note}"
             elif j in s._first_moves:
                 at = s._first_moves[j]
-                _begin(ax, x[at], row, PALE)
-                note = f"first moved {s._ago(at)}, not judged"
+                note = f"first moved {s._at(s.time[at])},\nnot judged"
             elif calm:
                 note = "usual"
-                if times := len(s._beginnings[j]):
-                    note += f" again, after {times} change{'s' * (times > 1)}"
+                if over := len(s._beginnings[j]):
+                    note += f" again, after {over} change{'s' * (over > 1)}"
             else:
                 why = "not lasting" if s._outside[-1, j] else s._WITHIN
-                note = f"{size} now, {why}"
-            _note(ax, row, len(show), note, on, s._what(j)[0] in s._own)
+                note = f"{times} now, {why}"
+            _note(axes[-1], row, len(show), note, on, s._what(j)[0] in s._own)
         name, rest = title or "Everything looks usual now", ""
         if title is None and hits:
             first = s._began[hits[0]]
             name = s.names[hits[0]]
             word = " changed first," if s._in_order() else " changed"
-            rest = f"{word} {s._ago(first)}" if first is not None else " is unusual now"
+            rest = " is unusual now"
+            if first is not None:
+                rest = f"{word} {s._at(s.time[first])} ({s._ago(first)})"
         elif title is None and s._first_moves:
             j, at = next(iter(s._first_moves.items()))
             name, rest = s.names[j], f" moved for the first time {s._ago(at)}, the rest looks usual"
         elif title is None and s._stopped:
             name = "Everything looked usual before the last standstill"
-        sub = f"Colour: size of the change. A change begins when it stays {BEGIN_TIMES:g}x usual."
         left_of = " left of the dashed line" * (s.n_usual > e)
         earlier = f"{' and' * bool(left_of)} from earlier runs" * bool(e)
+        sub = "The signals, grey while usual. Colour: how unusual."
         sub += f" Usual is learned{left_of}{earlier}."
         if len(s.left_out):
             sub += f" {s._left_out_words().split('.')[0]}."
         if len(show) < len(s.names):
             sub = f"The {len(show)} most changed of {len(s.names)} sensors. {sub}"
         _head(fig, name, rest, sub, left, strong)
-        _legend(fig, SIZES, left, bool(s._first_moves))
+        shown = [("first sign", signs), ("first move", s._first_moves)]
+        _legend(fig, SIZES, left, LINE, [k for k, there in shown if there])
         return _finish(fig)
 
 
 def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
-    """What changed on this sensor, seen from every angle?"""
+    """Where in its signal did this sensor change, and what, seen from every angle?"""
     n_angles = len(s.angles)
     begun = [s._angle_beginnings(j, a) for a in range(n_angles)]
     began = [b[-1] if b else None for b in begun]
     still = np.median(s.distance[s._shown_in(None, True), j], axis=0) > 1.0
-    curve = np.exp(s.features["spread"][:, j, 0]) if s._fast else s.features["level"][:, j, 0]
+    starts = [(i, a) for a, i in enumerate(began) if i is not None]
+    # healthy neighbours of a fault change their relation too, so it leads only on its own
+    leading = [q for q in starts if s._telling[q[1]]] or starts
+    changed = s._began[j] if j in s._listed else None
+    sign = s._first_sign(j) if changed is not None else None
+    # the signal has the colour of the farthest angle that counts
+    counted = np.broadcast_to(s._counted, s.distance.shape)[:, j]
+    far = np.where(counted, s.distance[:, j], 0.0).max(axis=1)
+    far = np.where(s._outside[:, j], far, 0.0)
     with _style(*s.names, *s.angles, s.unit, title) as strong:
-        height = 0.43 * n_angles
-        h = 3.55 + height
-        fig, (top, ax) = plt.subplots(
-            2, 1, figsize=(WIDTH, h), height_ratios=[1.25, height], sharex=True
-        )
-        angles, left = _row_names(fig, s.angles, strong)
-        fig.subplots_adjust(left=left, right=0.74, top=1 - 1.05 / h, bottom=1.2 / h, hspace=0.1)
-        x, per = _edges(s)
+        height, tall = 0.43 * n_angles, 2.0
+        h = 2.45 + height + tall
+        x, per = _axis(s)
         e = s.n_earlier
-        pause = np.flatnonzero(np.diff(x[e:]) > GAP * per) + 1
-        top.plot(
-            np.insert(x[e:], pause, np.nan),
-            np.insert(curve[e:], pause, np.nan),
-            color=SUB,
-            lw=1.1,
+        since = None if changed is None else float(x[changed])
+        if sign is not None:
+            since = float(_numbers(np.asarray(sign[0])))
+        views = _views(s, x, per, since)
+        fig, axes = _columns(s, views, h, [tall, height])
+        angles, left = _row_names(fig, s.angles, strong)
+        fig.subplots_adjust(
+            left=left, right=0.74, top=1 - 1.1 / h, bottom=1.2 / h, hspace=0.06, wspace=0.05
         )
-        top.set_ylabel("variation (std)" if s._fast else "level")
-        top.grid(axis="y", color=GRID, lw=0.7)
-        top.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.12g}"))
-        _usual_line(top, s, x)
-        learned = "learned as usual" if s.n_usual > e else "usual: learned from earlier runs"
-        top.text(0, 1.02, learned, transform=top.transAxes, va="bottom", fontsize=9, color=SUB)
-        _cells(ax, s.distance[e:, j].T, x[e:], per, DISTANCES[0])
-        _usual_line(ax, s, x)
-        ax.set_yticks(np.arange(n_angles) + 0.5, angles, color=INK, fontsize=11)
-        ax.set_xlabel(f"{s.unit} before the last record")
+        low, high = _reach(s, j)
+        # worth a line only where the sensor has left it
+        left_them = "relation" in s.angles and began[s.angles.index("relation")] is not None
+        read_at = s._read_at()
+        expected = s._expected(j) if changed is not None and left_them else None
+        for (top, ax), view in zip(axes.T, views, strict=True):
+            n = int(ax.get_position().width * WIDTH * 170 / 1.5)
+            top.set_ylim(low - 0.04 * (high - low), high + 0.04 * (high - low))
+            if since is not None:
+                top.axvspan(since, view[1], color=TINT, lw=0, zorder=0)
+            if expected is not None:
+                top.plot(
+                    *_strokes(s, j, x, per, view, n, read_at, expected)[:2], **MARKS[PREDICTED]
+                )
+            _draw_signal(top, _strokes(s, j, x, per, view, n, read_at), far, DISTANCES[0], 1.0)
+            if sign is not None:
+                top.axvline(since, gid="first sign", **MARKS["first sign"])
+            if changed is not None:
+                top.axvline(x[changed], gid="change begins", **MARKS["change begins"])
+            top.grid(axis="y", color=GRID, lw=0.7)
+            top.set_axisbelow(True)
+            _usual_line(top, s, x)
+            _cells(ax, s.distance[e:, j].T, x[e:], per, DISTANCES[0])
+            ax.set_xlim(*view)
+            ax.set_yticks([])
+            _usual_line(ax, s, x)
+            for a in range(n_angles):
+                for b in begun[a]:
+                    if x[b] >= view[0]:
+                        _mark(ax, x[b], a)
+        for top in axes[0, 1:]:
+            top.tick_params(labelleft=False)
+        axes[0, 0].yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.12g}"))
+        axes[1, 0].set_yticks(np.arange(n_angles) + 0.5, angles, color=INK, fontsize=11)
         for a, i in enumerate(began):
-            for b in begun[a]:
-                _begin(ax, x[b], a)
             if i is not None:
                 how = s._story(j, s.angles[a], i, bool(still[a]))
                 note = f"{s._ago(i)}, {how}" + ("" if still[a] else "; back now")
             else:
                 note = "unusual now, not lasting" if s.distance[-1, j, a] > 1.0 else "usual"
-            _note(ax, a, n_angles, note, i is not None, s.angles[a] in s._own)
-        starts = [(i, a) for a, i in enumerate(began) if i is not None]
-        # healthy neighbours of a fault change their relation too, so it leads only on its own
-        leading = [q for q in starts if s._telling[q[1]]] or starts
+            _note(axes[1, -1], a, n_angles, note, i is not None, s.angles[a] in s._own)
         name, rest = title or s.names[j], ""
         if title is None:
             rest = " looks usual"
             if j in s._first_moves:
                 rest = f" first moved {s._ago(s._first_moves[j])}, not judged"
+            elif changed is not None:
+                rest = f" changed {s._at(s.time[changed])} ({s._ago(changed)})"
             elif leading and not s._never_moved[j]:
                 i, a = min(leading)
                 word = "changed first," if min(begun[q][0] for _, q in leading) == i else "changed"
@@ -389,9 +616,12 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
         sub = f"{len(starts)} of {n_angles} angles left usual" + (
             f", {back} came back" if back else ""
         )
+        if sign is not None:
+            sub = f"First sign {s._at(sign[0])}, in {sign[1]}. {sub}"
         sub += ". Colour: distance from its own usual, 1x = the edge."
         _head(fig, name, rest, sub, left, strong)
-        _legend(fig, DISTANCES, left)
+        lines = [("first sign", sign), (PREDICTED, expected)]
+        _legend(fig, DISTANCES, left, HEAT, [k for k, there in lines if there is not None])
         return _finish(fig)
 
 
