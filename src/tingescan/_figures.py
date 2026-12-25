@@ -14,7 +14,16 @@ from matplotlib import font_manager
 from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
-from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
+from matplotlib.dates import (
+    DAILY,
+    HOURLY,
+    MINUTELY,
+    MONTHLY,
+    SECONDLY,
+    AutoDateLocator,
+    ConciseDateFormatter,
+    date2num,
+)
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from matplotlib.patheffects import withStroke
@@ -149,9 +158,12 @@ def _middle(name: str, keep: int) -> str:
     return name if len(name) <= keep else f"{name[: keep - keep // 2]}…{name[-(keep // 2) :]}"
 
 
-def _title(ax: Axes, text: str | None) -> None:
+def _title(ax: Axes, text: str | None, beside: Sequence[str] = ()) -> None:
+    """Write the title, short enough to leave room for the legend of the lines ``beside`` it."""
     if text:
-        room = float(ax.figure.get_figwidth()) * (1 - ax.get_position().x0) - 0.15
+        taken = sum(_width(ax.figure, k, fontsize=9.5) + 0.65 for k in beside)
+        room = float(ax.figure.get_figwidth()) * (1 - ax.get_position().x0) - 0.15 - taken
+        room -= 1.1 * bool(beside)  # the legend ends with the axes
         font: dict[str, Any] = {"fontsize": 12}
         ax.set_title(_shorten(ax.figure, text, room, **font), loc="left", pad=10, **font)
 
@@ -188,6 +200,15 @@ def _time_axis(ax: Axes, s: Scan, view: tuple[float, float], n_views: int) -> No
     if s.time.dtype.kind == "M":
         ax.xaxis_date()
         locator = AutoDateLocator(minticks=3, maxticks=9 if n_views == 1 else 5)
+        for unit, whole in (
+            (MONTHLY, 12),
+            (DAILY, 31),
+            (HOURLY, 24),
+            (MINUTELY, 60),
+            (SECONDLY, 60),
+        ):
+            # a step of one whole larger unit: without it a few spans have no step to take
+            locator.intervald[unit] = [*locator.intervald[unit], whole]
         ax.xaxis.set_major_locator(locator)
         ax.xaxis.set_major_formatter(ConciseDateFormatter(locator))
     else:
@@ -223,8 +244,8 @@ def _strokes(
     else:
         t, broken = _numbers(time), _after_a_pause(time)
     record = np.searchsorted(read[s.n_earlier :], t, side="right") - 1 + s.n_earlier
-    behind = float(np.median(x - read)) + (GAP + 1) * per  # the last record tells about the end
-    record[(record < s.n_usual) | (t - read[record] > behind)] = -1
+    # the last record before a pause, or before the end, tells about what follows it for a while
+    record[(record < s.n_usual) | (t > x[record] + (GAP + 1) * per)] = -1
     width = (view[1] - view[0]) / n
     # one more on either side, so that the line runs to the edges
     inside = slice(*(np.searchsorted(t, [view[0], view[1]]) + [-1, 1]).clip(0, len(t)))
@@ -415,14 +436,14 @@ def overview(s: Scan, title: str | None = None) -> Figure:
         for j, label in zip(show, axes[0].get_yticklabels(), strict=True):
             label.set_color(INK if j in s._listed else SUB)
             label.set_fontweight(strong if j in s._listed else "normal")
-        _title(axes[0], title)
         if len(show) < len(s.names):
             few: dict[str, Any] = {"va": "bottom", "fontsize": 9.5, "color": SUB}
             text = f"{len(show)} of {len(s.names)} sensors"
             axes[0].text(0, 1.0, text, transform=axes[0].transAxes, **few)
         lines = {"change begins": any(begun), "first move": s._first_moves}
-        shown = [k for k, there in lines.items() if there]
-        _legend(fig, [*shown, *_end_of_usual(s, x)], right, top)
+        shown = [k for k, there in lines.items() if there] + _end_of_usual(s, x)
+        _title(axes[0], title, beside=shown)
+        _legend(fig, shown, right, top)
         return _finish(fig)
 
 
@@ -473,14 +494,14 @@ def sensor(s: Scan, j: int, title: str | None = None) -> Figure:
             up.tick_params(labelleft=False)
         axes[0, 0].yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.12g}"))
         axes[1, 0].set_yticks(np.arange(n_angles) + 0.5, angles, color=INK, fontsize=11)
-        _title(axes[0, 0], title or s.names[j])
         lines = {
             "change begins": since is not None or any(begun),
             "first move": j in s._first_moves,
             PREDICTED: expected is not None,
         }
-        shown = [k for k, there in lines.items() if there]
-        _legend(fig, [*shown, *_end_of_usual(s, x)], right, top)
+        shown = [k for k, there in lines.items() if there] + _end_of_usual(s, x)
+        _title(axes[0, 0], title or s.names[j], beside=shown)
+        _legend(fig, shown, right, top)
         return _finish(fig)
 
 
@@ -524,7 +545,8 @@ def compare(s: Scan, j: int, angle: str, title: str | None = None) -> Figure:
             borderaxespad=0,
             labelcolor=SUB,
         )
-        _title(ax, title or f"{name}: {angle}")
+        words = [t.get_text() for t in ax.get_legend().get_texts()]
+        _title(ax, title or f"{name}: {angle}", beside=words)
         return _finish(fig)
 
 
@@ -567,7 +589,8 @@ def replay(s: Scan, j: int, angle: str, title: str | None = None) -> Figure:
             borderaxespad=0,
             labelcolor=SUB,
         )
-        _title(ax, title or f"{s.names[j]}: {angle}")
+        words = [t.get_text() for t in ax.get_legend().get_texts()]
+        _title(ax, title or f"{s.names[j]}: {angle}", beside=words)
         return _finish(fig)
 
 

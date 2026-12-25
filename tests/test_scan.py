@@ -12,7 +12,7 @@ import pytest
 from scipy.signal import lfilter
 
 import tingescan as tg
-from tingescan import _rules
+from tingescan import _figures, _rules
 from tingescan._angles import describe
 from tingescan._rules import MAX_DOUBLINGS, beginnings
 from tingescan.experimental import TimeLeft
@@ -980,11 +980,83 @@ def test_a_change_is_dated_where_the_signal_changed(step):
     s = tg.scan(x, usual=5000, window=50, step=step, time=time)
     assert s.changed == ["x2"]
     late = (s.sensors()[0].began - time[7000]) / np.timedelta64(1, "m")
-    assert abs(late) <= 50 and s.sensors()[0].began < s.time[s._began[2]]
+    assert -50 <= late <= 0 and s.sensors()[0].began < s.time[s._began[2]]
     X = _records(n=300)
     X[200:, :, 1] *= 2.0
     s = tg.scan(X, usual=100)
     assert abs(s.sensors()[0].began - 200) <= 3 < s._began[1] - 200
+
+
+def _grey(s, sensor, since):
+    """The share of the signal after the time ``since`` that is drawn as usual."""
+    t, _, colour = _drawn(s.plot(sensor).axes[0])
+    return (colour[t > since] <= 1.0).mean()
+
+
+def _pump(n, seed=0, at=None):
+    r = np.random.default_rng(seed)
+    x = np.sin(np.arange(n) / 31.0)[:, None] * [1.0, -2.0, 0.5, 1.5] + 0.1 * r.normal(size=(n, 4))
+    if at is not None:
+        x[at:, 2] += 1.0
+    return x
+
+
+def test_a_change_after_a_pause_is_not_dated_before_it():
+    time = np.arange(9000.0)
+    time[7000:] += 20_000
+    s = tg.scan(_pump(9000, at=7000), usual=5000, window=50, time=time)
+    assert s.changed[0] == "x2" and s.sensors()[0].began == time[7000]
+    assert {c.began for c in s.changes() if c.sensor == "x2"} == {time[7000]}
+    x = _pump(9000, at=7000)
+    x[6000:7000] = x[6000]  # switched off, and started again with the change
+    s = tg.scan(x, usual=5000, window=50)
+    assert len(s.left_out) and s.changed[0] == "x2" and 6950 <= s.sensors()[0].began <= 7050
+    X, time = _faulty(n=300, begin=200), np.arange(300.0)
+    time[200:] += 500
+    s = tg.scan(X, usual=100, time=time)
+    assert s.sensors()[0].began == time[200]
+
+
+def test_a_changed_signal_is_coloured_after_long_earlier_runs_and_after_a_pause():
+    earlier = [_pump(3000, 1), _pump(5000, 2)]
+    s = tg.scan(_pump(4000, at=2500), usual=1000, window=50, earlier_runs=earlier)
+    assert _grey(s, "x2", 2600) == 0
+    time = np.arange(9000.0)
+    time[-60:] += 5000  # a last stretch hardly longer than a record
+    s = tg.scan(_pump(9000, at=7000), usual=5000, window=50, time=time)
+    assert _grey(s, "x2", 9000) == 0
+    x = _pump(9000, at=4000)
+    x[6000:7000] = x[6000]  # switched off, so that nothing is known of it
+    s = tg.scan(x, usual=3000, window=50)
+    assert len(s.left_out) and _grey(s, "x2", 7200) == 0
+    t, _, colour = _drawn(s.plot("x2").axes[0])
+    assert (colour[(t > 6200) & (t < 6900)] <= 1).all()
+    time = np.arange(240.0)
+    time[-3:] += 200
+    assert _grey(tg.scan(_faulty(), usual=100, time=time), "x1", 250) == 0
+
+
+def test_the_time_axis_finds_a_step_for_every_span(recwarn):
+    start = np.datetime64("2026-03-01")
+    s = tg.scan(_records(), usual=100, time=start + np.arange(240) * np.timedelta64(1, "h"))
+    ax = s.plot().axes[0]
+    for days in np.geomspace(1e-3, 4000, 120):
+        for views in (1, 2):
+            left = float(_figures.date2num(start))
+            _figures._time_axis(ax, s, (left, left + days), views)
+            assert 1 <= len(ax.get_xticks()) <= 12
+    assert not [w for w in recwarn if "Locator" in str(w.message)]
+
+
+def test_long_titles_leave_room_for_the_legend():
+    name = "station_7/second_stage/outlet_pressure_transmitter_PT-2041_on_the_B_side_of_the_hall"
+    s = tg.scan(_faulty(), usual=100, names=["x0", name, "x2"])
+    for fig in (s.plot(title=name * 2), s.plot(name), s.compare(name, "spread"), s.replay(name)):
+        fig.canvas.draw()
+        legend = fig.legends[0] if fig.legends else fig.axes[0].get_legend()
+        title = fig.axes[0].title if fig.axes[0].title.get_text() else fig.axes[0]._left_title
+        assert "…" in title.get_text()
+        assert title.get_window_extent().x1 < legend.get_window_extent().x0
 
 
 def test_a_change_near_the_end_is_drawn_again_close_up():

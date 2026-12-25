@@ -161,9 +161,10 @@ distance = |v − median| / (spread × edge)
    scale (`level` and `relation` are shown and not counted). In process data, each sensor is predicted
    from all the others, and mainly what the prediction misses decides, so that a somewhat larger load,
    which moves all sensors together, stays usual
-5. **Date.** A change begins where the first of these angles passed its edge, less the delay of the
-   running median. In process data, any other sensor that left usual since then and is still out is part
-   of the change. Sensors are listed in the order in which they changed, those last
+5. **Date.** A change begins where the first of these angles passed its edge, less half of what the running
+   median and the record look back over. In process data, any other sensor that left usual since then, or
+   went farther out than before, and is still out, is part of the change. Sensors are listed in the order
+   in which they changed, those last
 6. **Replay.** Pieces of usual are forgotten one at a time and measured as if they were new, which shows
    how far a healthy machine strays under the same test
 
@@ -205,9 +206,10 @@ Four weeks of the air compressor of a metro train
 
 An air leak was reported from 14:30 to 19:00 on the last day. The compressor, which had switched every few
 minutes, pumps without a break from 14:25. TINGE dates the change in `H1`, `TP2`, `Motor_current` and
-`Oil_temperature` to 14:27, and that in the pressures `TP3` and `Reservoirs` to 15:42. Blank stretches are
-gaps in the recording. Over the seven months of the recording, on which the
-settings were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
+`Oil_temperature` to 14:27, and that in the pressures `TP3` and `Reservoirs` to 15:42. These dates are found
+looking back: a scan that ends at 15:50 lists no change yet. Blank stretches are gaps in the recording. Over
+the seven months of the recording, on which the settings were tuned, it marks two of the four reported leaks,
+both after they began, and 1 of 21 normal weeks.
 [`examples/air_compressor.py`](examples/air_compressor.py) downloads the data and reproduces the figure.
 
 The same step by step:

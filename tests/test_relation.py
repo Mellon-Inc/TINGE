@@ -170,6 +170,27 @@ def test_sensors_that_left_usual_together_are_listed_with_the_one_that_counts():
     assert "x5" in s.changed and s._began[5] is None  # as far out as before, and listed now
 
 
+def test_a_sensor_changed_with_another_from_where_it_went_farther_out():
+    x = _machine()
+    x[8000:, 2] += 1.0
+    s = tg.scan(x, usual=6000, window=100, hold=20)
+    assert s.changed == ["x2"]
+    since, n = s._first_out[2], len(s.time)
+    far = np.zeros_like(s._farthest)
+    far[since + 10 :, 0] = 2.0  # left usual a little later
+    far[since - 5 :, 1] = 2.0  # was as far out before
+    far[since - 5 :, 3] = 2.0
+    far[since + 30 :, 3] = 3.0  # and went farther
+    far[since + 5, 4] = 2.0  # a stray record is not when it left
+    far[n - s.hold :, 4] = 2.0
+    far[since : -s.hold, 5] = 2.0  # back to usual
+    for name in ("_first_out", "_beside"):
+        del s.__dict__[name]
+    s.__dict__["_farthest"] = far
+    assert s._first_out == {2: since, 0: since + 10, 3: since + 30, 4: n - s.hold}
+    assert s.changed == ["x2", "x0", "x3", "x4"]
+
+
 def test_every_angle_of_a_sensor_that_nothing_predicts_counts():
     x = _machine()
     x[:, 4] = np.random.default_rng(3).normal(size=len(x))

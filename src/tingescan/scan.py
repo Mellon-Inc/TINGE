@@ -329,15 +329,18 @@ class Scan:
         passed its edge: before :attr:`_began`, which takes a size of 3x. Any other sensor of a
         table changed with those if it left its own usual since the first of them did, stayed out
         for most of the time and is out now: what is no proof alone is part of the change then.
+        One that was out already has to be farther out than in the :attr:`hold` records before.
         """
         out = {j: self._out_before(j, i) for j, i in enumerate(self._began) if i is not None}
         if self._related is None or not out:
             return out
         since = min(out.values())
-        beyond = self._farthest[since:] > 1.0
+        before = self._farthest[max(since - self.hold, self.n_usual) : since]
+        edge = np.maximum(before.max(axis=0, initial=1.0), 1.0)
+        beyond = self._farthest[since:] > edge
         share = beyond[::-1].cumsum(axis=0)[::-1] / np.arange(len(beyond), 0, -1)[:, None]
         for j in range(len(self.names)):
-            if j not in out and self._now(j) > 1.0:
+            if j not in out and self._now(j) > edge[j]:
                 left = np.flatnonzero(beyond[:, j] & (share[:, j] >= 0.5))
                 if len(left):
                     out[j] = since + int(left[0])
@@ -524,17 +527,27 @@ class Scan:
         """The middle of what the distances of every record were read from, in time.
 
         A running median looks back over ``smooth`` records, and a record of a long table over
-        ``window`` rows. A change in the signal takes half of that to show.
+        ``window`` rows. A change in the signal takes half of that to show, but none that shows
+        after a pause or a standstill for the first time is dated before it.
         """
-        back = np.arange(len(self.time)) - self._settings["smooth"] // 2
-        out = self.time[np.maximum(back, self.n_earlier)]
-        if self._settings["step"] is None:
-            return out
-        steps = np.diff(self.time[self.n_earlier :])
-        steps = steps[steps > np.zeros(1, steps.dtype)]
-        half = self._settings["window"] / (2 * self._settings["step"])
-        per = np.sort(steps)[len(steps) // 2] if len(steps) else np.zeros(1, steps.dtype)[0]
-        return np.asarray(out - (per * half).astype(steps.dtype))
+        n, step = self.n_earlier, self._settings["step"]
+        out = self.time[np.maximum(np.arange(len(self.time)) - self._settings["smooth"] // 2, n)]
+        # what was left out, as in a standstill, is a pause between the records
+        starts = [self.time[n:][_after_a_pause(self.time[n:])]]
+        if step is not None:
+            steps = np.diff(self.time[n:])
+            steps = steps[steps > np.zeros(1, steps.dtype)]
+            per = np.sort(steps)[len(steps) // 2] if len(steps) else np.zeros(1, steps.dtype)[0]
+            long = self._settings["window"] / step  # a record, in intervals between two
+            out = out - (per * (long / 2)).astype(steps.dtype)
+            starts = [starts[0] - (per * long).astype(steps.dtype)]
+            if self._signal.time is not None:
+                starts.append(self._signal.time[_after_a_pause(self._signal.time)])
+        resumed = np.sort(np.concatenate(starts))
+        last = np.searchsorted(resumed, self.time, side="right") - 1
+        known = last >= 0
+        out[known] = np.maximum(out[known], resumed[last[known]])
+        return np.asarray(out)
 
     def _when(self, i: int) -> Any:
         """The time in the signal of what record ``i`` was the first to show."""
@@ -556,7 +569,8 @@ class Scan:
     def sensors(self) -> list[SensorChange]:
         """Every sensor, the changed ones first, in the order they changed.
 
-        Then come those in :attr:`first_moved`, also in order, then the rest by size.
+        Then come those in :attr:`first_moved`, also in order, then the rest, those out of
+        usual first.
         """
         order = self._order
         out = []
@@ -683,9 +697,13 @@ class Scan:
 
     @cached_property
     def _order(self) -> list[int]:
-        """All sensors: those listed, those that moved for the first time, the rest by size."""
-        by_size = [int(j) for j in np.argsort(-self.size[-1], kind="stable")]
-        return list(dict.fromkeys([*self._listed, *self._first_moves, *by_size]))
+        """All sensors: those listed, those that moved for the first time, the rest.
+
+        The rest are those beyond their edge, the farthest first, and those within it by size.
+        """
+        now = np.array([max(self._now(j), 1.0) for j in range(len(self.names))])
+        rest = [int(j) for j in np.lexsort([-self.size[-1], -now])]
+        return list(dict.fromkeys([*self._listed, *self._first_moves, *rest]))
 
     @cached_property
     def _first_moves(self) -> dict[int, int]:
