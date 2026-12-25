@@ -73,9 +73,9 @@ print(scan)
 Scan: 6 sensors x 9 angles, 300 records (first 100 learned as usual)
 
 sensor     now            began  what changed
-motor      39x  120 records ago  spread: wilder
-gearbox    34x   81 records ago  spread: wilder
-bearing    22x   41 records ago  spread: wilder
+motor      59x  138 records ago  spread: wilder
+gearbox    31x   97 records ago  spread: wilder
+bearing    22x   56 records ago  spread: wilder
 fan      usual                -  -
 casing   usual                -  -
 pump     usual                -  -
@@ -85,8 +85,7 @@ Figures: .plot(), .plot('motor')   All changes: .changes()
 ```
 
 Four figures take you from the whole machine to a single frequency. A signal is grey while it is
-usual and takes on colour as it departs. The thin line is the first sign, the thick one the record from
-which the change counts:
+usual and takes on colour as it departs. The line marks where the change begins:
 
 ```python
 scan.plot()  # every signal, and where it changed
@@ -95,7 +94,7 @@ scan.compare("motor", "rhythm")  # one angle, usual against now
 scan.replay("motor")  # is it rare? now against forgotten pieces of usual
 ```
 
-![The signals of six sensors over 300 records: the first sign in the motor is at record 161, then come the gearbox and the bearing](docs/images/quick_look.png)
+![The signals of six sensors over 300 records: the change begins in the motor at record 161, then in the gearbox and the bearing](docs/images/quick_look.png)
 
 ![The signal of the motor above nine angles: spread, spikes, rhythm and relation left usual](docs/images/quick_look_motor.png)
 
@@ -157,13 +156,14 @@ distance = |v − median| / (spread × edge)
    every angle. The second half sets the edge: the farthest that a normal record strayed, plus a margin,
    and at least two spreads (one for the spectrum). In process data the margin grows as less was learned
 3. **Measure.** Every later record gets a distance on every angle. `1x` is the edge of usual
-4. **Combine.** In vibration, a sensor's size is the mean of its two most changed angles on a log
-   scale, relative to normal variation (`level` and `relation` are shown and not counted). In process
-   data, each sensor is predicted from all the others, and its size is mainly what the prediction
-   misses, so that a somewhat larger load, which moves all sensors together, stays usual
-5. **Date.** A change begins where the size reaches 3x, beyond the edge of usual, and holds for 80% of the
-   next `hold` records. Sensors are listed in the order in which they changed. The figures also mark the
-   first sign: where the first of these angles passed its edge, less the delay of the running median
+4. **Decide.** A change has to last: 80% of the next `hold` records beyond the edge, at 3x typical
+   variation or more. In vibration, the two most changed angles of a sensor decide, averaged on a log
+   scale (`level` and `relation` are shown and not counted). In process data, each sensor is predicted
+   from all the others, and mainly what the prediction misses decides, so that a somewhat larger load,
+   which moves all sensors together, stays usual
+5. **Date.** A change begins where the first of these angles passed its edge, less the delay of the
+   running median. In process data, any other sensor that left usual since then and is still out is part
+   of the change. Sensors are listed in the order in which they changed, those last
 6. **Replay.** Pieces of usual are forgotten one at a time and measured as if they were new, which shows
    how far a healthy machine strays under the same test
 
@@ -201,11 +201,12 @@ scan = tg.scan(
 Four weeks of the air compressor of a metro train
 ([MetroPT-3](https://doi.org/10.24432/C5VW3R), CC BY 4.0), three of them learned as usual:
 
-![The signals of seven sensors of an air compressor over four weeks, and the last 14 hours close up: H1 stops switching](docs/images/air_compressor.png)
+![The signals of seven sensors of an air compressor over four weeks, and the last 14 hours close up: six of the seven change on the last day](docs/images/air_compressor.png)
 
 An air leak was reported from 14:30 to 19:00 on the last day. The compressor, which had switched every few
-minutes, pumps without a break from 14:25. TINGE puts the first sign in H1 at 14:27, and counts it as a
-change from 15:57, when it had lasted. Blank stretches are gaps in the recording. Over the seven months of the recording, on which the
+minutes, pumps without a break from 14:25. TINGE dates the change in `H1`, `TP2`, `Motor_current` and
+`Oil_temperature` to 14:27, and that in the pressures `TP3` and `Reservoirs` to 15:42. Blank stretches are
+gaps in the recording. Over the seven months of the recording, on which the
 settings were tuned, it marks two of the four reported leaks, both after they began, and 1 of 21 normal weeks.
 [`examples/air_compressor.py`](examples/air_compressor.py) downloads the data and reproduces the figure.
 

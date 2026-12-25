@@ -124,11 +124,12 @@ def test_a_sensor_that_never_moved_predicts_nothing_and_is_told_apart_when_it_mo
     assert list(s.first_moved) == ["setting"] and 8000 <= s.first_moved["setting"] < 8100
     assert [c.sensor for c in s.sensors()][:2] == ["b", "setting"]
     assert re.search(r"setting +- +3,975 rows ago +never moved while usual, not judged", repr(s))
-    notes = " ".join(t.get_text() for t in s.plot().axes[0].texts)
-    assert "first moved at row 8,024,\nnot judged" in notes
+    for fig in (s.plot(), s.plot("setting")):
+        (line,) = (q for q in fig.axes[0].lines if q.get_gid() == "first move")
+        assert line.get_xdata()[0] == s.first_moved["setting"]
+        assert "first move" in [t.get_text() for t in fig.legends[0].get_texts()]
     s = tg.scan(x[:9000], usual=6000, window=100)
     assert "Everything else looks usual now." in repr(s)
-    assert s.plot().texts[0].get_text().startswith("x0")
 
 
 def test_the_less_was_usual_the_farther_a_change_must_lie(monkeypatch):
@@ -151,17 +152,22 @@ def test_other_angles_of_a_sensor_that_others_predict_count_only_far_out():
     assert s._counted[-4:, 2, a].tolist() == [False, False, False, True]
 
 
-def test_the_figure_of_a_sensor_names_the_angle_of_the_first_sign():
-    n = 24000
-    loads = np.stack([np.sin(np.arange(n) / 97.0), np.sin(np.arange(n) / 31.0)], axis=1)
-    loads[16000:, 0] += 6.0
-    r = np.random.default_rng(0)
-    x = loads @ r.normal(size=(2, 6)) + 0.1 * r.normal(size=(n, 6))
-    x[20000:, 2] += 1.0
-    s = tg.scan(x, usual=12000, window=100)
-    fig = s.plot("x2")
-    assert _title(fig).startswith("x2 changed at row 16,")
-    assert "in relation. " in fig.texts[1].get_text()
+def test_sensors_that_left_usual_together_are_listed_with_the_one_that_counts():
+    x = _machine()
+    x[8000:, [1, 3]] = _machine(noise=0.02)[8000:, [1, 3]]
+    x[8000:] *= 1.18  # a load that is no proof alone
+    s = tg.scan(x, usual=6000, window=100)
+    assert s.changed == [] and s._now(5) > 1.0
+    assert re.search(r"x5 +1\.\dx +- +\w+: .*, not counted\n", repr(s))
+    x[8000:, [1, 3]] = 1.15 * _machine(noise=0.2)[8000:, [1, 3]]  # and two that count
+    s = tg.scan(x, usual=6000, window=100)
+    assert set(s.changed) > {"x1", "x3"}
+    first, *rest = (c for c in s.sensors() if c.changed)
+    assert first.sensor in ("x1", "x3")
+    for c in rest:  # the others count only with these
+        assert c.distance > 1.0 and c.began >= first.began
+    assert re.search(r"first to change first: x[13], x[13].*\nLeft usual with them: x5\n", repr(s))
+    assert "x5" in s.changed and s._began[5] is None  # as far out as before, and listed now
 
 
 def test_every_angle_of_a_sensor_that_nothing_predicts_counts():
@@ -180,11 +186,7 @@ def test_a_constant_with_rounding_noise_never_moved(sensors, noise):
     s = tg.scan(x, usual=6000, window=100)
     assert list(s.first_moved) == ["x0"] and s.changed == []
     assert (s.size[:, 0] == 1.0).all()
-    assert _title(s.plot("x0")).startswith("x0 first moved")
-
-
-def _title(fig):
-    return " ".join(t.get_text() for t in fig.texts[:2])
+    s.plot("x0")
 
 
 def test_records_and_a_table_agree():

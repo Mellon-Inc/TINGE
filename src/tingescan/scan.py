@@ -79,10 +79,12 @@ class SensorChange:
     """One sensor in :meth:`Scan.sensors`."""
 
     sensor: str
+    distance: float
+    """How far out it is now, on its farthest angle: 1 is the edge of usual."""
     size: float
-    """Size of the change now, in times the usual size (1 = usual, at most 64)."""
+    """Size of the change now, next to typical variation: see :attr:`Scan.size`."""
     began: Any
-    """When the lasting change it is in began, or None. It may have calmed since: see ``size``."""
+    """When the lasting change it is in began in the signal, or None. It may have calmed since."""
     ago: float | None
     """How long before the last record that was, in :attr:`Scan.unit`."""
     angle: str
@@ -276,6 +278,16 @@ class Scan:
         return beyond
 
     @cached_property
+    def _farthest(self) -> NDArray[np.float64]:
+        """Distance on the farthest angle that can name a change, ``(n_records, n_sensors)``.
+
+        What the figures and the table show, whether it counts as a change or not.
+        """
+        far = self.distance[..., self._telling].max(axis=-1)
+        far[:, self._never_moved] = 0.0
+        return np.asarray(far)
+
+    @cached_property
     def _lasting(self) -> list[tuple[list[int], bool]]:
         """For every sensor, the first record of each lasting change, and whether the last is over.
 
@@ -289,7 +301,6 @@ class Scan:
             for j in range(len(self.names))
         ]
 
-    _WITHIN: ClassVar[str] = "not beyond the edge of usual"
     _FIRST_MOVE: ClassVar[str] = "never moved while usual, not judged"
 
     @property
@@ -311,16 +322,87 @@ class Scan:
         return _rules.beginnings(on, ~on, self.n_usual, self.hold)[0]
 
     @cached_property
+    def _first_out(self) -> dict[int, int]:
+        """The record in which the change of every sensor in one first showed.
+
+        For a change that counts by itself, that is when the first of the angles that count
+        passed its edge: before :attr:`_began`, which takes a size of 3x. Any other sensor of a
+        table changed with those if it left its own usual since the first of them did, stayed out
+        for most of the time and is out now: what is no proof alone is part of the change then.
+        """
+        out = {j: self._out_before(j, i) for j, i in enumerate(self._began) if i is not None}
+        if self._related is None or not out:
+            return out
+        since = min(out.values())
+        beyond = self._farthest[since:] > 1.0
+        share = beyond[::-1].cumsum(axis=0)[::-1] / np.arange(len(beyond), 0, -1)[:, None]
+        for j in range(len(self.names)):
+            if j not in out and self._now(j) > 1.0:
+                left = np.flatnonzero(beyond[:, j] & (share[:, j] >= 0.5))
+                if len(left):
+                    out[j] = since + int(left[0])
+        return out
+
+    def _out_before(self, j: int, began: int) -> int:
+        """When the first of the angles that count left usual, for a change that counts since."""
+        counted = np.broadcast_to(self._counted, self.distance.shape)[:, j]
+        first = [began]
+        for a in np.flatnonzero(counted[began : began + self.hold].mean(axis=0) >= 0.5):
+            before = [i for i in self._angle_beginnings(j, int(a)) if i <= began]
+            if before and (self.distance[before[-1] : began + 1, j, a] > 1.0).mean() >= 0.8:
+                first.append(before[-1])
+        return min(first)
+
+    @property
+    def _all_out(self) -> list[list[int]]:
+        """For every sensor, when each of its changes first showed, those that are over too."""
+        out = [[self._out_before(j, i) for i in begun] for j, begun in enumerate(self._beginnings)]
+        for j, i in self._first_out.items():
+            if self._began[j] is None:
+                out[j].append(i)
+        return out
+
+    @cached_property
+    def _drawn(self) -> NDArray[np.float64]:
+        """:attr:`_farthest` where a sensor stayed out for long, else 0: the colour of the signals.
+
+        Long is what counts as lasting anywhere else: most of the next :attr:`hold` records.
+        """
+        beyond, out = self._farthest > 1.0, np.zeros_like(self._farthest)
+        for j in range(len(self.names)):
+            keep = _rules.within_lasting(beyond[:, j], self.hold)
+            if j in self._first_out:
+                keep[self._first_out[j] :] = True
+            out[keep, j] = self._farthest[keep, j]
+        return out
+
+    @cached_property
+    def _alone(self) -> list[int]:
+        """The sensors whose change counts by itself, first to change first."""
+        n = len(self.time)
+        alone = _rules.changed(self.size[-1], self._outside[-1], self._began, n)
+        return sorted(alone, key=lambda j: self._first_out.get(j, n))
+
+    @cached_property
+    def _beside(self) -> list[int]:
+        """The sensors that left usual with those of :attr:`_alone`, the first first."""
+        first = self._first_out
+        return sorted((j for j in first if j not in self._alone), key=lambda j: first[j])
+
+    @property
     def _listed(self) -> list[int]:
-        return _rules.changed(self.size[-1], self._outside[-1], self._began, len(self.time))
+        return [*self._alone, *self._beside]
 
     @property
     def changed(self) -> list[str]:
         """Names of the sensors that changed, in the order of their latest beginnings.
 
         A sensor whose change lasted stays here while its last records are calmer, until it
-        has been back to usual for :attr:`hold` records; :attr:`SensorChange.size` tells how
-        unusual it is now, and :attr:`SensorChange.earlier` counts the changes that are over.
+        has been back to usual for :attr:`hold` records; :attr:`SensorChange.distance` tells how
+        far out it is now, and :attr:`SensorChange.earlier` counts the changes that are over.
+
+        In a table of slow signals, those that left their own usual together with a sensor whose
+        change counts by itself (:attr:`size`), and are still out, come after it.
         """
         return [self.names[j] for j in self._listed]
 
@@ -415,41 +497,36 @@ class Scan:
         return f"{f:,.0f} Hz" if f >= 100 else f"{f:.3g} Hz"
 
     def _most_changed(self, j: int, at: slice) -> int:
-        """Index of the angle that moved most in the records ``at``, of those that count."""
-        ratio = np.median(self._ratio(at)[:, j], axis=0)
+        """Index of the angle on which sensor ``j`` was farthest out in the records ``at``."""
+        far = np.where(self._telling, np.median(self.distance[at, j], axis=0), -1.0)
         if self._related is not None:
             # to miss the others' prediction says little of a sensor they never predicted
-            ratio[self.angles.index("relation")] **= 1.0 - self._related.alone[j]
-        ratio = np.where(self._telling, ratio, -1.0)
+            far[self.angles.index("relation")] **= 1.0 - self._related.alone[j]
         if "moves" in self.angles:  # any other angle says more about what changed
             a = self.angles.index("moves")
-            others = np.delete(ratio, a)
-            if others.max() >= _rules.BEGIN_TIMES:
-                ratio[a] = -1.0
-        return int(ratio.argmax())
+            if np.delete(far, a).max() > 1.0:
+                far[a] = -1.0
+        return int(far.argmax())
 
     def _what(self, j: int) -> tuple[str, str]:
         """The angle on which sensor ``j`` changed most, and how."""
-        began, still = self._began[j], bool(self.size[-1, j] >= _rules.BEGIN_TIMES)
+        began, still = self._first_out.get(j), bool(self._now(j) > 1.0)
+        if self._began[j] is not None:  # a stray angle is not the change that calmed
+            still = bool(self.size[-1, j] >= _rules.BEGIN_TIMES)
         angle = self.angles[self._most_changed(j, self._shown_in(began, still))]
         return angle, self._story(j, angle, began, still)
 
-    def _elapsed(self) -> NDArray[np.float64]:
-        """Time of every record relative to the last one, in :attr:`unit` (0 or negative)."""
-        delta = self.time - self.time[-1]
-        if delta.dtype.kind == "m":
-            return delta / np.timedelta64(1, _UNITS[self.unit])
-        return delta.astype(np.float64)
+    def _now(self, j: int) -> float:
+        return float(np.median(self._farthest[self._shown_in(None, True), j]))
 
-    def _read_at(self, of_size: bool = False) -> NDArray[Any]:
-        """The middle of what the distances of every record, or the sizes, were read from, in time.
+    @cached_property
+    def _read_at(self) -> NDArray[Any]:
+        """The middle of what the distances of every record were read from, in time.
 
-        A running median looks back over ``smooth`` records, for sizes a second one over a quarter
-        of ``hold``, and a record of a long table over ``window`` rows. A change in the signal
-        takes half of that to show.
+        A running median looks back over ``smooth`` records, and a record of a long table over
+        ``window`` rows. A change in the signal takes half of that to show.
         """
-        steadied = self._settings["smooth"] // 2 + of_size * (self.hold // 8)
-        back = np.arange(len(self.time)) - steadied
+        back = np.arange(len(self.time)) - self._settings["smooth"] // 2
         out = self.time[np.maximum(back, self.n_earlier)]
         if self._settings["step"] is None:
             return out
@@ -459,63 +536,41 @@ class Scan:
         per = np.sort(steps)[len(steps) // 2] if len(steps) else np.zeros(1, steps.dtype)[0]
         return np.asarray(out - (per * half).astype(steps.dtype))
 
-    def _first_sign(self, j: int) -> tuple[Any, str] | None:
-        """When the first angle left usual in the change that sensor ``j`` is in, and which.
-
-        That is before the change counts, which takes a size of 3x. The time is that in the
-        signal: see :meth:`_read_at`.
-        """
-        began = self._began[j]
-        if began is None:
-            return None
-        counted = np.broadcast_to(self._counted, self.distance.shape)[:, j]
-        first = []
-        for a in np.flatnonzero(counted[began : began + self.hold].mean(axis=0) >= 0.5):
-            before = [i for i in self._angle_beginnings(j, int(a)) if i <= began]
-            if before and (self.distance[before[-1] : began + 1, j, a] > 1.0).mean() >= 0.8:
-                first.append((before[-1], int(a)))
-        if not first:
-            return None
-        i, a = min(first)
+    def _when(self, i: int) -> Any:
+        """The time in the signal of what record ``i`` was the first to show."""
         start = self.time[max(self.n_usual, self.n_earlier)]
-        return min(max(self._read_at()[i], start), self.time[began]), self.angles[a]
+        return min(max(self._read_at[i], start), self.time[i])
 
-    def _at(self, t: Any) -> str:
-        """The time ``t`` in words, as it stands on the axis of a figure."""
-        if self.time.dtype.kind != "M":
-            one = {"records": "record", "rows": "row", "time units": "time"}.get(self.unit)
-            return f"at {one} {float(t):,.10g}" if one else f"at {float(t):,.6g} {self.unit}"
-        date = t.astype("M8[us]").item()
-        day = f"{date:%b} {date.day}"
-        if self.time[-1] - self.time[self.n_earlier] > np.timedelta64(300, "D"):
-            day += f", {date.year}"
-        if (self.time == self.time.astype("M8[D]")).all():
-            return day
-        return f"{day} {date:%H:%M:%S}" if self.unit == "seconds" else f"{day} {date:%H:%M}"
+    def _before_last(self, t: Any) -> float:
+        """How long before the last record the time ``t`` is, in :attr:`unit`."""
+        delta = self.time[-1] - t
+        if self.time.dtype.kind == "M":
+            delta = delta / np.timedelta64(1, _UNITS[self.unit])
+        return abs(float(delta))
 
-    def _before_last(self, i: int) -> float:
-        return abs(float(self._elapsed()[i]))  # abs, or the last record would be -0.0 ago
-
-    def _ago(self, i: int) -> str:
-        return f"{_duration(self._before_last(i), self.unit)} ago"
+    def _ago(self, t: Any) -> str:
+        return f"{_duration(self._before_last(t), self.unit)} ago"
 
     # ------------------------------------------------------------------ results
 
     def sensors(self) -> list[SensorChange]:
         """Every sensor, the changed ones first, in the order they changed.
 
-        Then come those in :attr:`first_moved`, also in order, then the rest by size.
+        Then come those in :attr:`first_moved`, also in order, then the rest, the most unusual
+        first.
         """
         order = self._order
         out = []
         for j in order:
-            i, (angle, how) = self._began[j], self._what(j)
+            began = self._when(self._first_out[j]) if j in self._first_out else None
+            angle, how = self._what(j)
             out.append(
                 SensorChange(
                     sensor=self.names[j],
+                    distance=self._now(j),
                     size=float(self.size[-1, j]),
-                    began=None if i is None else self.time[i],
-                    ago=None if i is None else self._before_last(i),
+                    began=began,
+                    ago=None if began is None else self._before_last(began),
                     angle=angle,
                     how=how,
                     changed=j in self._listed,
@@ -536,11 +591,11 @@ class Scan:
                 begun = self._angle_beginnings(j, a)
                 if not begun:
                     continue
-                i = begun[-1]
+                i, began = begun[-1], self._when(begun[-1])
                 now = float(np.median(self.distance[self._shown_in(None, True), j, a]))
                 how = self._story(j, angle, i, now > 1.0)
-                ago = self._before_last(i)
-                out.append(AngleChange(name, angle, self.time[i], ago, now, how, len(begun) - 1))
+                ago = self._before_last(began)
+                out.append(AngleChange(name, angle, began, ago, now, how, len(begun) - 1))
         return sorted(out, key=lambda c: -c.distance)
 
     def to_frame(self, by: str = "sensor") -> pd.DataFrame:
@@ -567,15 +622,15 @@ class Scan:
             began = "-" if s.ago is None else f"{_duration(s.ago, self.unit)} ago"
             began += f" ({_nth(s.earlier + 1)})" if s.earlier else ""
             what = f"{s.angle}: {s.how}" if s.changed else "-"
-            size, j = _times(s.size), self.names.index(s.sensor)
+            now, j = _times(s.distance), self.names.index(s.sensor)
             if j in self._first_moves:
-                size, began = "-", self._ago(self._first_moves[j])
+                now, began = "-", self._ago(self.time[self._first_moves[j]])
                 what = self._FIRST_MOVE
-            elif not s.changed and s.size >= _rules.USUAL_SIZE:
-                began, what = "-", "not lasting" if self._outside[-1, j] else self._WITHIN
+            elif not s.changed and s.distance > 1.0:
+                began, what = "-", f"{s.angle}: {s.how}, not counted"
             elif s.earlier and not s.changed:
                 began, what = "-", f"back to usual, after {_changes(s.earlier)}"
-            rows.append((s.sensor, size, began, what))
+            rows.append((s.sensor, now, began, what))
         w = [max(len(r[c]) for r in rows) for c in range(4)]
         lines = [f"{a:<{w[0]}}  {b:>{w[1]}}  {c:>{w[2]}}  {d}".rstrip() for a, b, c, d in rows]
         if len(rows) <= len(sensors):
@@ -590,14 +645,17 @@ class Scan:
         )
         if len(self.left_out):
             head += f"\n{self._left_out_words()}"
-        names = self.changed
+        names, beside = self.changed, [self.names[j] for j in self._beside]
         verdict = (
-            f"{self._order_words()}: {', '.join(names)}"
+            f"{self._order_words()}: {', '.join(self.names[j] for j in self._alone)}"
             if names
             else "Everything looked usual before the last standstill."
             if self._stopped
             else f"Everything {'else ' * bool(self.first_moved)}looks usual now."
         )
+        if beside:
+            them = "it" if len(self._alone) == 1 else "them"
+            verdict += f"\nLeft usual with {them}: {', '.join(beside)}"
         more = f"Figures: .plot(), .plot({(names or self.names)[0]!r})   All changes: .changes()"
         return f"{head}\n\n{self.table()}\n\n{verdict}\n{more}"
 
@@ -626,9 +684,13 @@ class Scan:
 
     @cached_property
     def _order(self) -> list[int]:
-        """All sensors: the listed ones, those that moved for the first time, the rest by size."""
-        by_size = [int(j) for j in np.argsort(-self.size[-1], kind="stable")]
-        return list(dict.fromkeys([*self._listed, *self._first_moves, *by_size]))
+        """All sensors: those listed, those that moved for the first time, the rest.
+
+        The rest are those beyond their edge, the farthest first, and those within it by size.
+        """
+        now = [max(self._now(j), 1.0) for j in range(len(self.names))]
+        farthest = [int(j) for j in np.lexsort([-self.size[-1], -np.array(now)])]
+        return list(dict.fromkeys([*self._listed, *self._first_moves, *farthest]))
 
     @cached_property
     def _first_moves(self) -> dict[int, int]:
@@ -653,9 +715,9 @@ class Scan:
     def plot(self, sensor: str | None = None, title: str | None = None) -> Figure:
         """The signals of all sensors, or of one ``sensor`` and every angle on it.
 
-        A signal is grey while usual, and coloured by how unusual it is after that. The thin
-        line is the first sign of the change, the thick one where it begins to count, as in the
-        table. A change in the last sixth of the time is drawn again close up.
+        A signal is grey while usual, and coloured by its distance from usual where it stays
+        outside. A line marks where a change begins, as in the table. A change in the last sixth
+        of the time is drawn again close up.
 
         Returns a matplotlib figure; ``.savefig("scan.png")`` writes it.
         """
@@ -1626,10 +1688,10 @@ def _changes(n: int) -> str:
     return f"{n} change{'s' * (n > 1)}"
 
 
-def _times(size: float) -> str:
-    if size < _rules.USUAL_SIZE:
+def _times(distance: float) -> str:
+    if distance <= 1.0:
         return "usual"
-    return f"{size:.0f}x" if size < 2**_rules.MAX_DOUBLINGS else ">64x"
+    return f"{distance:.1f}x" if distance < 9.95 else f"{distance:,.0f}x"
 
 
 def _duration(value: float, unit: str) -> str:

@@ -69,9 +69,9 @@ print(scan)
 Scan: 6 sensors x 9 angles, 300 records (first 100 learned as usual)
 
 sensor     now            began  what changed
-motor      39x  120 records ago  spread: wilder
-gearbox    34x   81 records ago  spread: wilder
-bearing    22x   41 records ago  spread: wilder
+motor      59x  138 records ago  spread: wilder
+gearbox    31x   97 records ago  spread: wilder
+bearing    22x   56 records ago  spread: wilder
 fan      usual                -  -
 casing   usual                -  -
 pump     usual                -  -
@@ -80,7 +80,7 @@ Changed, first to change first: motor, gearbox, bearing
 Figures: .plot(), .plot('motor')   All changes: .changes()
 ```
 
-モーター、ギアボックス、軸受の順に変わったことが分かります。ここから4つの図で、機械全体から1つの周波数まで順に見ていけます。波形は、いつもどおりの間は灰色で、離れるほど濃い色になります。細い線が最初の兆し、太い線が変化として数え始めた記録です。
+モーター、ギアボックス、軸受の順に変わったことが分かります。ここから4つの図で、機械全体から1つの周波数まで順に見ていけます。波形は、いつもどおりの間は灰色で、離れるほど濃い色になります。縦の線が変化の始まりです。
 
 ```python
 scan.plot()  # every signal, and where it changed
@@ -89,7 +89,7 @@ scan.compare("motor", "rhythm")  # one angle, usual against now
 scan.replay("motor")  # is it rare? now against forgotten pieces of usual
 ```
 
-![6個のセンサー、300記録の波形。motor の最初の兆しは記録161で、gearbox と bearing が続く](docs/images/quick_look.png)
+![6個のセンサー、300記録の波形。motor の変化は記録161で始まり、gearbox と bearing が続く](docs/images/quick_look.png)
 
 ![motor の波形と、9つの角度の距離。spread、spikes、rhythm、relation がいつもの状態から外れた](docs/images/quick_look_motor.png)
 
@@ -145,8 +145,8 @@ distance = |v − median| / (spread × edge)
 1. **要約する。** 各記録を、最大9つの[角度](#角度の一覧)で要約します。直近の記録の移動中央値を取り、値を安定させます
 2. **「いつも」を学ぶ。** `usual` の前半から、角度ごとの中央値とばらつき（正規分布に合わせた MAD）を求めます。後半から、いつもの範囲の端を決めます。端は、正常な記録がいちばん離れた距離に余裕を足した値で、最低でもばらつき2つ分（`spectrum` は1つ分）です。プロセスデータでは、学んだ量が少ないほど余裕を大きく取ります
 3. **測る。** その後の記録すべてについて、角度ごとの距離を求めます。`1x` がいつもの範囲の端です
-4. **まとめる。** 振動データでは、いちばん変わった2つの角度について、いつもの変動の何倍かを求め、対数で平均した値をセンサーの変化の大きさとします。`level` と `relation` は、表示するだけで数えません。プロセスデータでは、各センサーをほかの全センサーから予測し、おもに予測から外れた分を変化の大きさとします。負荷が少し上がって全センサーが一緒に動いただけなら、「いつも」のままです
-5. **始まりを決める。** 大きさが「いつも」の3倍以上で、かついつもの範囲の端を越えた状態が、続く `hold` 記録の80%以上で保たれるとき、その最初の記録を変化の始まりとします。センサーは変わった順に並びます。図には最初の兆しも示します。兆しの位置は、数える角度のどれかが最初にいつもの範囲の端を越えた時点から、移動中央値による遅れを引いて求めます
+4. **変化かどうかを決める。** 変化とみなすのは、いつもの範囲の端を越え、かついつもの変動の3倍以上になった状態が、続く `hold` 記録の80%以上で保たれたときです。振動データでは、センサーごとに、いちばん変わった2つの角度を対数で平均して判断します。`level` と `relation` は、表示するだけで判断には使いません。プロセスデータでは、各センサーをほかの全センサーから予測し、おもに予測から外れた分で判断します。負荷が少し上がって全センサーが一緒に動いただけなら、「いつも」のままです
+5. **始まりを決める。** 変化の始まりは、判断に使う角度のどれかが最初にいつもの範囲の端を越えた時点から、移動中央値による遅れを引いて求めます。プロセスデータでは、その後にいつもの範囲を外れ、今も外れているほかのセンサーも、同じ変化の一部として一覧の後ろに加えます。センサーは変わった順に並びます
 6. **見直す。** 「いつも」を一部分ずつ順に忘れ、その部分を初めて見る記録として測り直します。正常な機械でも、同じ測り方でどこまで離れるかが分かります
 
 ## 角度の一覧
@@ -181,9 +181,9 @@ scan = tg.scan(
 
 地下鉄車両の空気圧縮機の4週間分のデータです（[MetroPT-3](https://doi.org/10.24432/C5VW3R)、CC BY 4.0）。最初の3週間を「いつも」として学びました。
 
-![空気圧縮機の7センサーの4週間分の波形と、最後の14時間の拡大図。H1 の切り替わりが止まる](docs/images/air_compressor.png)
+![空気圧縮機の7センサーの4週間分の波形と、最後の14時間の拡大図。最終日に7本のうち6本が変わる](docs/images/air_compressor.png)
 
-最終日の14:30から19:00まで、空気漏れがあったと報告されています。圧縮機は数分おきに圧縮と空転を切り替えていましたが、14:25からは休みなく圧縮を続けています。TINGE は H1 の最初の兆しを14:27とし、その状態が続いた15:57からを変化として数えました。波形が途切れているところは、記録の抜けです。記録の全期間は7か月で、設定はこのデータで調整しました。全期間では、報告された漏れ4件のうち2件に、どちらも漏れが始まった後で印が付き、正常な21週のうち1週にも印が付きました。[`examples/air_compressor.py`](examples/air_compressor.py) を実行すると、データをダウンロードして同じ図を作れます。
+最終日の14:30から19:00まで、空気漏れがあったと報告されています。圧縮機は数分おきに圧縮と空転を切り替えていましたが、14:25からは休みなく圧縮を続けています。TINGE は、`H1`、`TP2`、`Motor_current`、`Oil_temperature` の変化の始まりを14:27、圧力の `TP3` と `Reservoirs` の始まりを15:42としました。波形が途切れているところは、記録の抜けです。記録の全期間は7か月で、設定はこのデータで調整しました。全期間では、報告された漏れ4件のうち2件に、どちらも漏れが始まった後で印が付き、正常な21週のうち1週にも印が付きました。[`examples/air_compressor.py`](examples/air_compressor.py) を実行すると、データをダウンロードして同じ図を作れます。
 
 手順を1つずつ追うノートブックもあります:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mellon-Inc/TINGE/blob/main/examples/air_compressor.ipynb)
