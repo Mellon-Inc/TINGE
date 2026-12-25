@@ -37,7 +37,7 @@ def test_a_valve_moved_by_hand_is_marked_at_once(seed):
     s = tg.scan(_plant(seed=seed, by_hand=5000)[:5060], names=NAMES, **SETTINGS)
     c = s.sensors()[0]
     assert c.sensor in ("valve", "flow") and c.changed and c.angle == "moves"
-    assert 5000 <= c.began <= 5040
+    assert 4985 <= c.began <= 5040
     relation = s.distance[-1, :, s.angles.index("relation")]
     assert relation.max() < 1.0  # the others follow the valve as always
 

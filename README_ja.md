@@ -13,7 +13,7 @@
 
 呼び出しは1回。ラベル不要。CPU のみ。
 
-![6個のセンサーのヒートマップを時間の順に描いた動画。まず motor がいつもの状態から外れ、続いて gearbox、bearing が外れる](docs/images/quick_look.gif)
+![6個のセンサーの波形を時間の順に描いた動画。まず motor の波形が灰色から赤に変わり、続いて gearbox、bearing が変わる](docs/images/quick_look.gif)
 
 - **どこで、いつから、どう変わったか。** 1回の呼び出しで、センサーを変わった順に並べ、変わり始めた時刻と変わり方（ばらつきが増えた、鋭い山が増えた、40 Hz で脈打つ、など）を示します
 - **1つのセンサーを最大9つの角度から見る。** 平均、ばらつき、周波数、脈動、ほかのセンサーとの関係などを、同じ目盛りで比べます。`1x` がいつもの範囲の端です
@@ -69,9 +69,9 @@ print(scan)
 Scan: 6 sensors x 9 angles, 300 records (first 100 learned as usual)
 
 sensor     now            began  what changed
-motor      39x  120 records ago  spread: wilder
-gearbox    34x   81 records ago  spread: wilder
-bearing    22x   41 records ago  spread: wilder
+motor      59x  138 records ago  spread: wilder
+gearbox    31x   97 records ago  spread: wilder
+bearing    22x   56 records ago  spread: wilder
 fan      usual                -  -
 casing   usual                -  -
 pump     usual                -  -
@@ -80,18 +80,18 @@ Changed, first to change first: motor, gearbox, bearing
 Figures: .plot(), .plot('motor')   All changes: .changes()
 ```
 
-モーター、ギアボックス、軸受の順に変わったことが分かります。ここから4つの図で、機械全体から1つの周波数まで順に見ていけます。
+モーター、ギアボックス、軸受の順に変わったことが分かります。ここから4つの図で、機械全体から1つの周波数まで順に見ていけます。波形は、いつもどおりの間は灰色で、離れるほど濃い色になります。縦の線が変化の始まりです。
 
 ```python
-scan.plot()  # every sensor over time
-scan.plot("motor")  # one sensor from every angle
+scan.plot()  # every signal, and where it changed
+scan.plot("motor")  # one signal, seen from every angle
 scan.compare("motor", "rhythm")  # one angle, usual against now
 scan.replay("motor")  # is it rare? now against forgotten pieces of usual
 ```
 
-![6個のセンサー、300記録のヒートマップ。motor が120記録前に最初に変わり、gearbox と bearing が続く](docs/images/quick_look.png)
+![6個のセンサー、300記録の波形。motor の変化は記録161で始まり、gearbox と bearing が続く](docs/images/quick_look.png)
 
-![motor を9つの角度から見た図。spread、spikes、rhythm、relation がいつもの状態から外れた](docs/images/quick_look_motor.png)
+![motor の波形と、9つの角度の距離。spread、spikes、rhythm、relation がいつもの状態から外れた](docs/images/quick_look_motor.png)
 
 | `scan.compare("motor", "rhythm")` | `scan.replay("motor")` |
 |---|---|
@@ -145,8 +145,8 @@ distance = |v − median| / (spread × edge)
 1. **要約する。** 各記録を、最大9つの[角度](#角度の一覧)で要約します。直近の記録の移動中央値を取り、値を安定させます
 2. **「いつも」を学ぶ。** `usual` の前半から、角度ごとの中央値とばらつき（正規分布に合わせた MAD）を求めます。後半から、いつもの範囲の端を決めます。端は、正常な記録がいちばん離れた距離に余裕を足した値で、最低でもばらつき2つ分（`spectrum` は1つ分）です。プロセスデータでは、学んだ量が少ないほど余裕を大きく取ります
 3. **測る。** その後の記録すべてについて、角度ごとの距離を求めます。`1x` がいつもの範囲の端です
-4. **まとめる。** 振動データでは、いちばん変わった2つの角度について、いつもの変動の何倍かを求め、対数で平均した値をセンサーの変化の大きさとします。`level` と `relation` は、表示するだけで数えません。プロセスデータでは、各センサーをほかの全センサーから予測し、おもに予測から外れた分を変化の大きさとします。負荷が少し上がって全センサーが一緒に動いただけなら、「いつも」のままです
-5. **始まりを決める。** 大きさが「いつも」の3倍以上で、かついつもの範囲の端を越えた状態が、続く `hold` 記録の80%以上で保たれるとき、その最初の記録を変化の始まりとします。センサーは変わった順に並びます
+4. **変化かどうかを決める。** 変化とみなすのは、いつもの範囲の端を越え、かついつもの変動の3倍以上になった状態が、続く `hold` 記録の80%以上で保たれたときです。振動データでは、センサーごとに、いちばん変わった2つの角度を対数で平均して判断します。`level` と `relation` は、表示するだけで判断には使いません。プロセスデータでは、各センサーをほかの全センサーから予測し、おもに予測から外れた分で判断します。負荷が少し上がって全センサーが一緒に動いただけなら、「いつも」のままです
+5. **始まりを決める。** 変化の始まりは、判断に使う角度のどれかが最初にいつもの範囲の端を越えた時点から、移動中央値と記録の長さによる遅れを引いて求めます。プロセスデータでは、その後にいつもの範囲を外れたか、それまでより遠くへ外れ、今もその状態にあるほかのセンサーも、同じ変化の一部として一覧の後ろに加えます。センサーは変わった順に並びます
 6. **見直す。** 「いつも」を一部分ずつ順に忘れ、その部分を初めて見る記録として測り直します。正常な機械でも、同じ測り方でどこまで離れるかが分かります
 
 ## 角度の一覧
@@ -181,9 +181,9 @@ scan = tg.scan(
 
 地下鉄車両の空気圧縮機の4週間分のデータです（[MetroPT-3](https://doi.org/10.24432/C5VW3R)、CC BY 4.0）。最初の3週間を「いつも」として学びました。
 
-![空気圧縮機の7センサー、4週間分のヒートマップ。記録が終わる3時間前に H1 が変わった](docs/images/air_compressor.png)
+![空気圧縮機の7センサーの4週間分の波形と、最後の14時間の拡大図。最終日に7本のうち6本が変わる](docs/images/air_compressor.png)
 
-最終日の14:30から19:00まで、空気漏れがあったと報告されています。TINGE は H1 の変化の始まりを15:57としました。圧縮機は14:25まで数分おきに圧縮と空転を切り替えていましたが、15:57には休みなく圧縮を続けていました。白い縦の帯は、記録の抜けと停止中です。記録の全期間は7か月で、設定はこのデータで調整しました。全期間では、報告された漏れ4件のうち2件に、どちらも漏れが始まった後で印が付き、正常な21週のうち1週にも印が付きました。[`examples/air_compressor.py`](examples/air_compressor.py) を実行すると、データをダウンロードして同じ図を作れます。
+最終日の14:30から19:00まで、空気漏れがあったと報告されています。圧縮機は数分おきに圧縮と空転を切り替えていましたが、14:25からは休みなく圧縮を続けています。TINGE は、`H1`、`TP2`、`Motor_current`、`Oil_temperature` の変化の始まりを14:27、圧力の `TP3` と `Reservoirs` の始まりを15:42としました。始まりの時刻は、変化が続いた後にさかのぼって求めたものです。15:50までのデータで調べると、まだどのセンサーも変化として出ません。波形が途切れているところは、記録の抜けです。記録の全期間は7か月で、設定はこのデータで調整しました。全期間では、報告された漏れ4件のうち2件に、どちらも漏れが始まった後で印が付き、正常な21週のうち1週にも印が付きました。[`examples/air_compressor.py`](examples/air_compressor.py) を実行すると、データをダウンロードして同じ図を作れます。
 
 手順を1つずつ追うノートブックもあります:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mellon-Inc/TINGE/blob/main/examples/air_compressor.ipynb)
@@ -224,7 +224,7 @@ scan = tg.scan(
 | `print(scan)`, `.to_frame()` | 結果の表。テキストまたは pandas の DataFrame |
 | `.changed` | 変わったセンサーの名前。変わった順 |
 | `.changes()` | センサーと角度ごとの、長く続いた変化のうちいちばん新しいもの |
-| `.plot()`, `.plot(sensor)` | 全センサーのヒートマップ、または1つのセンサーを全角度から見たヒートマップ |
+| `.plot()`, `.plot(sensor)` | 全センサーの波形、または1つのセンサーの波形と全角度の距離。どちらにも変化の始まりが付く |
 | `.compare(sensor, angle)` | 「いつも」と今の比較 |
 | `.replay(sensor, angle=None)` | 今の状態と、「いつも」の一部を忘れて見直した結果の比較 |
 

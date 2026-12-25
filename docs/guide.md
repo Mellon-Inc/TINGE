@@ -36,14 +36,19 @@ are not recognised: leave such records out yourself.
 
 ## Reading the results
 
-- The size in the table (`39x`) is the change next to the sensor's usual variation. A change begins when
-  it stays at 3x or more beyond the edge of usual. Sizes go up to 64x.
-- The figure of one sensor gives each angle a scale of its own, on which a change begins at 1x, the edge
-  of usual. So its dates can differ from the table's.
+- `now` in the table (`59x`) is the distance from usual, on the angle that is farthest out: `1x` is the edge
+  of usual. The colours of the figures show the same number.
+- `scan.plot()` draws the signals themselves, grey while they are usual, and coloured where they stay out for
+  long. The line is `began`: where the first of the angles that count passed its edge of usual, put back by
+  half of what the running median and the record look back over, but never into the time before a
+  pause or a standstill. A change in the last sixth of the recording is drawn again close up.
+- What counts as a change is stricter than what is coloured. It has to last, at 3x the typical variation or
+  more (`SensorChange.size`). Colour without a line is a sensor that was outside for a while, and "not
+  counted" in the table is one that is outside now. Neither is a change by itself.
+- In `scan.plot(sensor)`, every angle has a beginning of its own, so its dates can differ from the table's. In
+  a table of slow signals, a blue line shows what the other sensors predict, if the sensor has left it.
 - `began` is when the change that is there now began. If the sensor left usual and came back before that,
   the table says so: "2nd time". The figures mark every beginning.
-- "Not beyond the edge of usual" means that a change is large next to the typical variation, but the
-  sensor had been as far out while usual.
 - Read a mark as a place to look, not as a warning, and do not read "usual" as "nothing changed".
 - `scan.replay` explains a change. It does not decide which sensors are listed.
 - `common=True` takes away what most sensors share, such as a new product or season, for five or more
@@ -56,8 +61,14 @@ In a table of slow signals, and in records shorter than 256 samples, `relation` 
 is predicted from all others at the same moment, and it has changed when it stops following them. So a
 sensor that moves on its own is marked even if it stays within its usual range, and a somewhat larger load
 that moves all sensors together is not. The other angles are shown, but count only for a sensor that the
-others never predicted, or where they are far out (over 8x in the figure of one sensor), and then by the
-share of the sensor's variation that the others leave unexplained. Your own angles always count.
+others never predicted, or where they are far out (over 8x), and then by the share of the sensor's
+variation that the others leave unexplained. Your own angles always count.
+
+Once one sensor has changed, the others are read with it: any sensor that left its own usual since then, was
+out for most of the time and is out now is listed as well, after it. A sensor that was out already is listed
+only if it is farther out than in the `hold` records before. In the air compressor of the README, `H1` is the
+one that counts by itself, and five others changed with it. A sensor that is out while nothing else has
+changed is only shown, as "not counted".
 
 When somebody turns a valve by hand, the flow follows it as always, and `relation` can miss it. `moves`
 looks for that: it predicts how every sensor moves over a third of a record from where all sensors stood

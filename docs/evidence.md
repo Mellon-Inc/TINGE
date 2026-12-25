@@ -280,6 +280,27 @@ The first three rows are one line.
 The same comparison with the four simple rules was made in judgements 4 to 7. The gap of TINGE was
 the larger one in three of them, and the smaller one in the distillation column.
 
+## Dates, colour and sensors that change together, since 0.1.1
+
+Since version 0.1.1 a change is dated to where it first showed, the figures colour every sensor that stays
+outside its usual, and in slow signals the sensors that left usual together with one that changed are listed
+after it. What counts as a change was not altered, so the shares of marked cases above are the same. This was
+measured on the data that had been used before (the distillation column with one earlier normal run, the odd
+oil wells, HAI 22.04, the seven months of the compressor and the three wind farms). It is no judgement.
+
+| | events, before | since 0.1.1 | normal stretches, before | since 0.1.1 |
+|---|---|---|---|---|
+| cases marked | 110 of 170 | 110 of 170 | 19 of 224 | 19 of 224 |
+| sensors listed per case, on average | 4.7 | 7.4 | 0.2 | 0.5 |
+| share of all signals after usual that is coloured, on average | 3.0% | 5.1% | 0.7% | 1.6% |
+| beginning of the first sensor listed, off by (median), distillation | 35 s | 11 s | | |
+| the same, oil wells | 76 s | 70 s | | |
+| HAI 22.04: changed value among the first three sensors | 36 of 51 | 33 of 51 | | |
+
+So a normal stretch that is marked by mistake now lists more sensors than before, and a sensor listed with
+another is no evidence of its own. Colour alone says little: it appears somewhere in 119 of the 224 normal
+stretches.
+
 ## Measured beside another method, not a judgement
 
 A different way of finding changes was judged in December 2026 on two sets of data whose readings had

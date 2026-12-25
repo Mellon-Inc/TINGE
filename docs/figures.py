@@ -18,7 +18,7 @@ from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LogNorm
+from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
 from PIL import Image
 
@@ -42,37 +42,39 @@ def quick_look() -> tuple[np.ndarray, tg.Scan]:
 
 
 def animate(scan: tg.Scan, path: Path, step: int = 6, dpi: int = 90) -> None:
-    """The heat map of all sensors, ``step`` records more in every frame."""
-    fig = look.overview(scan, title="Six sensors, one pulse that spreads")
+    """The signals of all sensors, ``step`` records more in every frame."""
+    fig = look.overview(scan)
     ax = fig.axes[0]
-    n, mesh = len(scan.size), ax.collections[0]
-    full = np.ma.masked_invalid(mesh.get_array()).reshape(len(scan.names), n)
-    marks = {int(m.get_ydata()[0]): m for m in ax.lines if m.get_gid() == "change begins"}
-    notes = [(note, note.get_text()) for note in ax.texts]
+    n = len(scan.size)
+    signals = [c for c in ax.collections if c.get_gid() == "signal"]
+    full = [np.ma.array(c.get_array()) for c in signals]
+    times = [np.array([q[1, 0] for q in c.get_segments()]) for c in signals]
+    lines = [m for m in ax.lines if m.get_gid() == "change begins"]
+    began = {int(m.get_ydata()[0]): m.get_xdata()[0] for m in lines}
+    tints = {int(p.get_y()): p for p in ax.patches}
     labels = ax.get_yticklabels()
-    strong = labels[min(marks)].get_fontweight()
+    strong = labels[min(began)].get_fontweight()
     frames = []
     for k in range(step, n + 1, step):
-        seen = np.ma.array(full, copy=True)
-        seen[:, k:] = np.ma.masked
-        mesh.set_array(seen)
-        for row, (note, text) in enumerate(notes):
-            on = row in marks and marks[row].get_xdata()[0] <= k - n
-            if row in marks:
-                marks[row].set_visible(on)
-            if k < n:
-                now = f"{scan.size[k - 1, row]:.0f}x"
-                text = f"{now}, {text.splitlines()[-1]}" if on else "usual"
-            note.set_text(text)
-            for shown in (note, labels[row]):
-                shown.set_color(look.INK if on else look.SUB)
-            labels[row].set_fontweight(strong if on else "normal")
+        for signal, value, t in zip(signals, full, times, strict=True):
+            signal.set_array(np.ma.masked_where(t >= k, value))
+        for m in lines:
+            m.set_visible(began[int(m.get_ydata()[0])] < k)
+        for row, label in enumerate(labels):
+            on = began.get(row, n) < k
+            if row in tints:
+                tints[row].set_visible(on)
+                tints[row].set_width(max(k - tints[row].get_x(), 0))
+            label.set_color(look.INK if on else look.SUB)
+            label.set_fontweight(strong if on else "normal")
         shot = io.BytesIO()
         fig.savefig(shot, dpi=dpi)
         frames.append(Image.open(shot).convert("RGB"))
-    # one palette for all frames: the colour scale in 200 steps, greys for the text, and white
-    greys = np.repeat([*np.linspace(0x19, 0xE8, 55), 0xFF], 3).reshape(-1, 3)
-    table = np.concatenate([255 * look.HEAT(np.linspace(0, 1, 200))[:, :3], greys])
+    # one palette for all frames: the two colour scales, greys for the text, white, the tint
+    greys = np.repeat([*np.linspace(0x19, 0xE8, 54), 0xFF], 3).reshape(-1, 3)
+    tint = 255 * np.array([to_rgb(look.TINT)])
+    scales = [255 * m(np.linspace(0, 1, k))[:, :3] for m, k in ((look.LINE, 120), (look.HEAT, 80))]
+    table = np.concatenate([*scales, greys, tint])
     colours = Image.new("P", (1, 1))
     colours.putpalette(table.round().astype(int).ravel().tolist())
     drawn = [f.quantize(palette=colours, dither=Image.Dither.NONE) for f in frames]
@@ -84,9 +86,8 @@ def animate(scan: tg.Scan, path: Path, step: int = 6, dpi: int = 90) -> None:
 
 def pipeline(X: np.ndarray, scan: tg.Scan) -> Figure:
     """From the records of the motor to the time at which it changed."""
-    name, ago = scan.names[MOTOR], np.arange(len(X)) - len(X) + 1
-    began = scan._began[MOTOR]
-    assert began is not None
+    name, record = scan.names[MOTOR], np.arange(len(X))
+    began = int(scan.sensors()[0].began)
     a = scan.angles.index("spread")
     v, d = scan.features["spread"][:, MOTOR, 0], scan.distance[:, MOTOR, a]
     # distance = |v - median| / edge, a straight line once v is above the median
@@ -98,7 +99,7 @@ def pipeline(X: np.ndarray, scan: tg.Scan) -> Figure:
             ("(a) Records", f"{name}: a usual one, and the latest"),
             ("(b) Describe", "one angle: spread, on a log scale"),
             ("(c) Measure", "distance from usual on every angle"),
-            ("(d) Date", "the two most changed angles that count"),
+            ("(d) Date", f"the change begins at record {began}"),
         ]
         for ax, (head, sub) in zip(axes, heads, strict=True):
             ax.text(0, 1.17, head, transform=ax.transAxes, fontsize=12, weight=strong)
@@ -113,27 +114,23 @@ def pipeline(X: np.ndarray, scan: tg.Scan) -> Figure:
         ax = axes[1]
         ax.axhspan(median - edge, median + edge, color=look.GRID, lw=0)
         ax.axhline(median, color=look.PALE, lw=0.8)
-        ax.plot(ago, v, color=look.INK, lw=1.2)
+        ax.plot(record, v, color=look.INK, lw=1.2)
 
         ax = axes[2]
-        look._cells(ax, scan.distance[:, MOTOR].T, ago.astype(float), 1.0, look.DISTANCES[0])
+        look._cells(ax, scan.distance[:, MOTOR].T, record.astype(float), 1.0, len(X))
         ax.set_yticks(np.arange(len(scan.angles)) + 0.5, scan.angles)
 
-        ax, (low, high) = axes[3], look.SIZES[0]
-        size = np.clip(scan.size[:, MOTOR], low, high)
-        ax.plot(ago, size, color=look.INK, lw=1.0)
-        ax.scatter(ago, size, c=size, cmap=look.HEAT, norm=LogNorm(low, high), s=7, zorder=3)
-        ax.axhline(3, color=look.PALE, lw=0.8)
-        ax.plot([ago[began]] * 2, [low, high], color=look.INK, lw=2.2)
-        ax.text(ago[began] + 6, 1.7, f"began {-ago[began]}\nrecords ago", va="center")
-        ax.set_yscale("log")
-        ax.set_yticks([1, 3, 10, 30], ["1x", "3x", "10x", "30x"])
-        ax.minorticks_off()
+        ax, x = axes[3], record.astype(float)
+        strokes = look._strokes(scan, MOTOR, x, 1.0, (0, len(X)), 320, x)
+        look._draw_signal(ax, strokes, scan._drawn[:, MOTOR], 1.0)
+        ax.axvline(began, **look.MARKS["change begins"])
+        ax.set_ylim(*look._reach(scan, MOTOR))
+        ax.set_yticks([])
         for ax in axes[1:]:
-            ax.axvline(ago[USUAL], color=look.INK, lw=0.9, ls=(0, (4, 3)))
-            ax.set_xlim(ago[0], 0)
-            ax.set_xticks([-200, -100, 0])
-            ax.set_xlabel("records before the last record")
+            ax.axvline(USUAL, **look.MARKS["end of usual"])
+            ax.set_xlim(0, len(X))
+            ax.set_xticks([0, 100, 200, 300])
+            ax.set_xlabel("record")
         return look._finish(fig)
 
 

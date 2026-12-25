@@ -44,7 +44,7 @@ def test_a_healthy_machine_is_too_early_to_say():
     left, now = TimeLeft().fit(past), _scan(_run(500, 1, until=100))
     p = left.predict(now)
     assert not p.clear and p.low > 60
-    assert left.plot(now).texts[0].get_text().startswith("Too early to say")
+    assert "too early to say" in " ".join(_legend(left.plot(now)))
     assert "too early to say, probably more than" in repr(p)
 
 
@@ -292,13 +292,16 @@ def test_a_failed_fit_leaves_nothing_behind():
 def test_figures(fitted):
     assert fitted.plot().axes[0].get_xlabel() == "rows before the event"
 
-    def title(left: TimeLeft, until: int) -> str:
-        return left.plot(_scan(_run(300, 60, until=until))).texts[0].get_text()
-
-    assert title(fitted, 285).startswith("About ") and "80% range" in title(fitted, 285)
+    now = _scan(_run(300, 60, until=285))
+    assert "80% range of the time left" in _legend(fitted.plot(now))
     few = TimeLeft().fit([_scan(_run(300, i)) for i in range(2)])
-    assert title(few, 285).startswith("Not enough past runs")
-    assert fitted.plot(title="Pump 3").texts[0].get_text() == "Pump 3"
+    assert _legend(few.plot(now)) == ["2 past runs", "this machine"]
+    assert fitted.plot().axes[0].get_title(loc="left") == ""
+    assert fitted.plot(title="Pump 3").axes[0].get_title(loc="left") == "Pump 3"
+
+
+def _legend(fig):
+    return [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
 
 
 def test_the_figure_draws_the_answer_where_it_is():
@@ -314,7 +317,6 @@ def test_the_figure_draws_the_answer_where_it_is():
     assert run.get_xdata()[-1] == 0 and run.get_ydata()[-1] > 0.8 > 0.5 > run.get_ydata()[40]
     usual, event = fig.axes[0].get_yticks()
     assert event == 1 and abs(np.median(run.get_ydata()[:50]) - usual) < 0.15
-    assert "fewer than 10 runs" in fig.texts[1].get_text()
 
 
 def test_split_at_cuts_after_each_event():

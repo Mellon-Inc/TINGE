@@ -114,6 +114,15 @@ def beginnings(
     return out, bool(out)
 
 
+def within_lasting(on: NDArray[np.bool_], hold: int) -> NDArray[np.bool_]:
+    """Records in the ``hold`` records after any at which ``on`` holds and keeps holding."""
+    edges = np.zeros(len(on) + 1, dtype=np.intp)
+    first = _lasting(on, hold, max(hold // 8, 1))
+    np.add.at(edges, first, 1)
+    np.add.at(edges, np.minimum(first + hold, len(on)), -1)
+    return np.asarray(edges[:-1].cumsum() > 0)
+
+
 def _lasting(on: NDArray[np.bool_], hold: int, shortest: int) -> NDArray[np.intp]:
     """Records where ``on`` holds and keeps holding; at least ``shortest`` must be left."""
     n = len(on)

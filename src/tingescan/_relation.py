@@ -33,17 +33,25 @@ class Relation(NamedTuple):
     """How much of a sensor's usual variation the others leave unexplained, 0 to 1."""
     blamed: NDArray[np.bool_]
     """The sensors that left the others, by which no other sensor is judged."""
+    gap: NDArray[np.float64] | None = None
+    """Every sample of one sensor minus what the others predict, in its own units."""
 
 
 def relate(
-    x: NDArray[np.float64], ends: NDArray[np.intp], window: int, n_usual: int, hold: int
+    x: NDArray[np.float64],
+    ends: NDArray[np.intp],
+    window: int,
+    n_usual: int,
+    hold: int,
+    gaps_of: int | None = None,
 ) -> Relation:
     """Compare every sensor with what all others predict.
 
     ``x`` holds the samples ``(n_samples, n_sensors)``. Record ``i`` is the
     ``window`` samples up to and including ``ends[i]``; the first ``n_usual`` are
     learned. Their own misses come from models learned without them, or they
-    would look better predicted than any later record can be.
+    would look better predicted than any later record can be. ``gaps_of`` is the sensor of
+    which to give the gap at every sample.
     """
     usual = covered(ends[:n_usual], window, len(x))
     learned = np.flatnonzero(usual)
@@ -52,6 +60,7 @@ def relate(
     # a sensor that never moved while usual predicts nothing, and nothing predicts it
     spread = np.maximum(spread, 1e-9 * np.where(size > 0, size, 1.0))
     z = np.clip((x - centre) / spread, -MAX_DEVIATION, MAX_DEVIATION)
+    gap: NDArray[np.float64] | None = None
 
     folds = np.array_split(learned, FOLDS)
     counts = np.array([len(f) for f in folds])
@@ -69,6 +78,10 @@ def relate(
         v = models[0].miss(which)
         for model in models[1:]:  # the first was learned from all; put right what it had seen
             v[model.at] = model.miss(which)
+        nonlocal gap
+        if gaps_of is not None and which[gaps_of]:
+            predicted = z[:, gaps_of] - v[:, which[:gaps_of].sum()]
+            gap = x[:, gaps_of] - centre[gaps_of] - spread[gaps_of] * predicted
         return _record_means(v, ends, window), np.sqrt(_record_means(v**2, ends, window))
 
     blamed = np.zeros(z.shape[1], dtype=bool)
@@ -101,6 +114,7 @@ def relate(
         lean=mean / (rms + FLOOR),
         alone=np.median(rms[:n_usual], axis=0).clip(0.0, 1.0),
         blamed=blamed,
+        gap=gap,
     )
 
 
