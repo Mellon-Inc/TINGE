@@ -556,8 +556,7 @@ class Scan:
     def sensors(self) -> list[SensorChange]:
         """Every sensor, the changed ones first, in the order they changed.
 
-        Then come those in :attr:`first_moved`, also in order, then the rest, the most unusual
-        first.
+        Then come those in :attr:`first_moved`, also in order, then the rest by size.
         """
         order = self._order
         out = []
@@ -684,13 +683,9 @@ class Scan:
 
     @cached_property
     def _order(self) -> list[int]:
-        """All sensors: those listed, those that moved for the first time, the rest.
-
-        The rest are those beyond their edge, the farthest first, and those within it by size.
-        """
-        now = [max(self._now(j), 1.0) for j in range(len(self.names))]
-        farthest = [int(j) for j in np.lexsort([-self.size[-1], -np.array(now)])]
-        return list(dict.fromkeys([*self._listed, *self._first_moves, *farthest]))
+        """All sensors: those listed, those that moved for the first time, the rest by size."""
+        by_size = [int(j) for j in np.argsort(-self.size[-1], kind="stable")]
+        return list(dict.fromkeys([*self._listed, *self._first_moves, *by_size]))
 
     @cached_property
     def _first_moves(self) -> dict[int, int]:
